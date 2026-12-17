@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { locationTerms, queryTerms } from '../src/routes/job-board';
-import { minYears } from '../src/jobs/careers';
+import { minYears, workdayDate } from '../src/jobs/careers';
 import { classify } from '@icecrawl/trust';
 
 describe('job search filters', () => {
@@ -24,6 +24,12 @@ describe('closed job pages', () => {
     const md = '# Software Engineer\n\nThis job is no longer available. Browse other roles.';
     expect(classify({ ...base, markdown: md }).verdict).toBe('soft_404');
   });
+  it("flags Amazon's wording and a Greenhouse closed-job redirect", () => {
+    const md = "# Jobs\n\nThe job you're looking for is not available. Search again. " + 'Amazon. '.repeat(20);
+    expect(classify({ ...base, markdown: md }).verdict).toBe('soft_404');
+    const g = classify({ ...base, markdown: 'Open roles. '.repeat(40), finalUrl: 'https://boards.greenhouse.io/acme?error=true' });
+    expect(g.verdict).toBe('soft_404');
+  });
   it('flags a redirect from a job to the careers page', () => {
     const md = 'Open roles at Stripe. '.repeat(20);
     const c = classify({ ...base, markdown: md, requestedUrl: 'https://stripe.com/jobs/listing/engineer/5551234', finalUrl: 'https://stripe.com/jobs' });
@@ -32,5 +38,14 @@ describe('closed job pages', () => {
   it('leaves a live job page alone', () => {
     const md = 'Software Engineer. '.repeat(40);
     expect(classify({ ...base, markdown: md, requestedUrl: 'https://x.com/jobs/123456', finalUrl: 'https://x.com/jobs/123456' }).verdict).toBe('ok');
+  });
+});
+
+describe('workday dates', () => {
+  it('turns relative text into a date', () => {
+    const now = new Date('2026-12-17T00:00:00Z');
+    expect(workdayDate('Posted 2 Days Ago', now)).toBe('2026-12-15T00:00:00.000Z');
+    expect(workdayDate('Posted 30+ Days Ago', now)).toBe('2026-11-17T00:00:00.000Z');
+    expect(workdayDate('Posted Today', now)).toBe('2026-12-17T00:00:00.000Z');
   });
 });

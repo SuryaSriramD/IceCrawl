@@ -292,7 +292,8 @@ export function createIceCrawlMcpServer(o: McpServerOptions): McpServer {
     async ({ id, skip, pageChars, maxChars: mc }) => {
       try {
         const status = await client.getBatchScrapeStatus(id, { skip });
-        return formatJobStatus('batch', id, status, { maxChars: mc ?? defaultMax, pageChars, skip: skip ?? 0, statusTool: n('check_batch_status') });
+        const failures = status.completed < status.total ? (await client.getBatchScrapeErrors(id).catch(() => undefined))?.errors : undefined;
+        return formatJobStatus('batch', id, status, { maxChars: mc ?? defaultMax, pageChars, skip: skip ?? 0, statusTool: n('check_batch_status'), failures });
       } catch (e) {
         return fail(e);
       }

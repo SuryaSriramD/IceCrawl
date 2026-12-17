@@ -153,12 +153,31 @@ async function recruitee(slug: string, get: JsonFetcher): Promise<JobPosting[]> 
   }));
 }
 
+/** "Posted Today", "Posted 2 Days Ago", "Posted 30+ Days Ago" -> an ISO date (30+ is a lower bound); anything else is kept as is. */
+export function workdayDate(s?: string, now = new Date()): string | undefined {
+  if (!s) return undefined;
+  const m = /posted\s+(today|yesterday|(\d+)\+?\s*d)/i.exec(s);
+  if (!m) return s;
+  const days = /today/i.test(m[1]) ? 0 : /yesterday/i.test(m[1]) ? 1 : Number(m[2]);
+  return new Date(now.getTime() - days * 86_400_000).toISOString();
+}
+
+// Workday rate-limits per tenant: one request at a time, at least 600 ms apart
+const workdayGate = new Map<string, Promise<void>>();
+function workdayTurn(tenant: string): Promise<void> {
+  const prev = workdayGate.get(tenant) ?? Promise.resolve();
+  const turn = prev.then(() => new Promise<void>((r) => setTimeout(r, 600)));
+  workdayGate.set(tenant, turn);
+  return prev;
+}
+
 async function workday(id: string, get: JsonFetcher, limit: number): Promise<JobPosting[]> {
   const [tenant, dc, site] = id.split('/');
   const origin = `https://${tenant}.${dc}.myworkdayjobs.com`;
   const out: JobPosting[] = [];
   // Workday returns 20 postings a page
   for (let offset = 0; offset < limit; offset += 20) {
+    await workdayTurn(tenant);
     const data = rec(await get(`${origin}/wday/cxs/${tenant}/${site}/jobs`, { appliedFacets: {}, limit: 20, offset, searchText: '' }));
     const page = arr(data.jobPostings);
     for (const j of page) {
@@ -167,7 +186,7 @@ async function workday(id: string, get: JsonFetcher, limit: number): Promise<Job
         title: str(j.title) ?? '',
         company: tenant,
         location: str(j.locationsText),
-        postedAt: str(j.postedOn),
+        postedAt: workdayDate(str(j.postedOn)),
         url: path ? `${origin}/${site}${path}` : undefined,
         source: 'workday',
       });
@@ -209,15 +228,15 @@ export function makeJsonFetcher(o: { timeoutMs?: number; maxBytes?: number } = {
   const maxBytes = o.maxBytes ?? 20 * 1024 * 1024;
   return async (url, body) => {
     let res!: Response;
-    // a rate-limited call (Workday does this) waits as long as the server asks, up to 10 s, and tries again twice
-    for (let attempt = 0; attempt < 3; attempt++) {
+    // a rate-limited call (Workday does this) waits as long as the server asks, up to 10 s, and tries again up to 4 times
+    for (let attempt = 0; attempt < 5; attempt++) {
       res = await fetch(url, {
         method: body === undefined ? 'GET' : 'POST',
         headers: { accept: 'application/json', 'user-agent': 'IceCrawl', ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         signal: AbortSignal.timeout(o.timeoutMs ?? 20_000),
       });
-      if (res.status !== 429 || attempt === 2) break;
+      if (res.status !== 429 || attempt === 4) break;
       const wait = Number(res.headers.get('retry-after'));
       await new Promise((r) => setTimeout(r, Math.min(10_000, Number.isFinite(wait) && wait > 0 ? wait * 1000 : 1000 * 2 ** attempt)));
     }

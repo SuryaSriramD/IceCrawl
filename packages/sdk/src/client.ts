@@ -167,6 +167,8 @@ export interface JobsResult {
     location?: string;
     remote?: boolean;
     employmentType?: string;
+    department?: string;
+    minYears?: number;
     salary?: string;
     postedAt?: string;
     description?: string;

@@ -107,7 +107,10 @@ const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 const isHttp = (v: unknown): v is string => {
   if (typeof v !== 'string' || !/^https?:\/\//i.test(v)) return false;
   try {
-    return new URL(v).hostname.includes('.') || new URL(v).hostname === 'localhost';
+    const u = new URL(v);
+    // a closed Greenhouse job redirects to its board with ?error=true
+    if (u.searchParams.get('error') === 'true' && /greenhouse\.io$/.test(u.hostname)) return false;
+    return u.hostname.includes('.') || u.hostname === 'localhost';
   } catch {
     return false;
   }

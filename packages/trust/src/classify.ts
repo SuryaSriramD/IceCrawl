@@ -34,7 +34,7 @@ const SIGN_IN = /\b(sign|log)[\s-]?in\b|\blogin\b|\bauthenticat/i;
 const NOT_FOUND = /\b(404|page not found|not found|doesn'?t exist|does not exist|no longer available)\b/i;
 
 /** A job page that says the job is gone, in the body rather than the title. */
-const JOB_CLOSED = /\b(this (job|position|role|posting|requisition|opening|vacancy) (is )?(no longer (available|open|accepting)|has (been )?(closed|removed|filled|expired))|(job|position|role|posting|requisition) (was|has been) (removed|closed|filled)|no longer accepting applications|(job|position|role) (you('re| are) looking for )?(doesn'?t|does not) exist|the job you requested)\b/i;
+const JOB_CLOSED = /\b(this (job|position|role|posting|requisition|opening|vacancy) (is )?(no longer (available|open|accepting)|has (been )?(closed|removed|filled|expired))|(job|position|role|posting|requisition) (was|has been) (removed|closed|filled)|no longer accepting applications|(job|position|role) (you('re| are) looking for )?((doesn'?t|does not) exist|(is|was) (not|no longer) (available|found|open))|the job you requested)\b/i;
 
 /** A deep address (an id, a long slug) that ended on a shorter one with no id, e.g. /jobs/123456 -> /careers. */
 function redirectedToListing(requested?: string, final?: string): boolean {
@@ -111,6 +111,7 @@ export function classify(i: ClassifyInput): Classification {
     return result('soft_404', 0.8, 'not_found_wording_on_short_page');
   }
   if (JOB_CLOSED.test(text) && len < 6000) return result('soft_404', 0.8, 'job_closed_wording');
+  if (i.finalUrl && /[?&]error=true\b/.test(i.finalUrl) && /greenhouse\.io/.test(i.finalUrl)) return result('soft_404', 0.85, 'greenhouse_closed_job_redirect');
   if (redirectedToListing(i.requestedUrl, i.finalUrl)) return result('soft_404', 0.75, 'redirected_to_listing_page');
   if (i.html.length > 50_000 && len < 200) return result('uncertain', 0.6, 'low_text_ratio');
 

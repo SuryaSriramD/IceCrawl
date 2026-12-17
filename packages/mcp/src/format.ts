@@ -109,7 +109,7 @@ export function formatJobs(r: JobsResult, o: { maxChars: number; source: string 
   const rows = r.jobs.map((j, i) =>
     [
       `${i + 1}. ${j.title}${j.company ? ` · ${j.company}` : ''}${j.location ? ` · ${j.location}` : ''}${j.remote ? ' · remote' : ''}`,
-      [j.employmentType, j.salary, j.postedAt && `posted ${j.postedAt.slice(0, 10)}`].filter(Boolean).join(' · '),
+      [j.department, j.employmentType, j.minYears !== undefined && `${j.minYears}+ yrs asked`, j.salary, j.postedAt && `posted ${j.postedAt.slice(0, 10)}`].filter(Boolean).join(' · '),
       j.applyUrl ?? j.url,
       j.description ? j.description.slice(0, 300) : '',
     ]
@@ -143,7 +143,7 @@ export function formatJobStatus(
   kind: 'crawl' | 'batch',
   id: string,
   s: JobStatusResponse,
-  o: { maxChars: number; skip: number; statusTool: string; pageChars?: number },
+  o: { maxChars: number; skip: number; statusTool: string; pageChars?: number; failures?: Array<{ url?: string; error?: string }> },
 ): CallToolResult {
   const lines = [`IceCrawl ${kind} ${id}: status ${s.status} · ${s.completed}/${s.total} pages completed · ${s.creditsUsed} page(s) metered`];
   if (s.data.length === 0) {
@@ -173,8 +173,9 @@ export function formatJobStatus(
     used += body.text.length;
   }
   if (s.status === 'completed' && s.completed < s.total) {
-    lines.push(`Only ${s.completed} of ${s.total} pages were returned; the other ${s.total - s.completed} failed or were blocked and are not listed here. The job errors endpoint says why for each.`);
+    lines.push(`Only ${s.completed} of ${s.total} pages were returned; the other ${s.total - s.completed} failed or were blocked.`);
   }
+  for (const f of o.failures ?? []) lines.push(`Failed: ${f.url ?? '(unknown URL)'} — ${f.error ?? 'no reason recorded'}`);
   const shown = blocks.length;
   const nextSkip = o.skip + shown;
   lines.push(`Showing pages ${o.skip + 1}-${nextSkip} of ${o.skip + s.data.length} available${s.next ? ' (more on the server)' : ''}.`);
