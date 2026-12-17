@@ -27,6 +27,7 @@ x-icecrawl-env: &icecrawl-env
 
 services:
   postgres:
+    restart: unless-stopped
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: icecrawl
@@ -40,6 +41,7 @@ services:
       timeout: 3s
       retries: 10
   redis:
+    restart: unless-stopped
     image: redis:7-alpine
     ports: ["6379:6379"]
     healthcheck:
@@ -48,6 +50,7 @@ services:
       timeout: 3s
       retries: 10
   api:
+    restart: unless-stopped
     build: .
     depends_on:
       postgres: { condition: service_healthy }
@@ -74,6 +77,7 @@ services:
     volumes: ["snapshots:/data/snapshots", "signing:/data/signing"]
     shm_size: "1gb"
   worker:
+    restart: unless-stopped
     build: .
     command: ["pnpm", "--filter", "@icecrawl/api", "worker"]
     healthcheck:
@@ -86,6 +90,7 @@ services:
     volumes: ["snapshots:/data/snapshots", "signing:/data/signing"]
     shm_size: "1gb"
   searxng:
+    restart: unless-stopped
     image: searxng/searxng@sha256:7c7cbe509429e82755104b2a95f52085a98633c95d53f44e4e905fa3a59f08c8
     profiles: ["search"]
     ports: ["127.0.0.1:${SEARXNG_PORT:-8080}:8080"]
