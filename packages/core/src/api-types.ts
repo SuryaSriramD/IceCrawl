@@ -82,6 +82,8 @@ export interface SearchWebResult {
   title: string;
   description: string;
   url: string;
+  /** Publish date, when the search engine gives one. */
+  date?: string;
   markdown?: string;
   html?: string;
   rawHtml?: string;

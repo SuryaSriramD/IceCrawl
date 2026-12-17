@@ -4,6 +4,8 @@ export interface SearchHit {
   url: string;
   title: string;
   description: string;
+  /** When the page was published, if the search engine says. */
+  date?: string;
 }
 
 export interface ImageHit {
@@ -101,10 +103,18 @@ interface SearxResponse {
 }
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
-const isHttp = (v: unknown): v is string => typeof v === 'string' && /^https?:\/\//i.test(v);
+// a result like "http:///go/v1/..." has no host and cannot be fetched: drop it
+const isHttp = (v: unknown): v is string => {
+  if (typeof v !== 'string' || !/^https?:\/\//i.test(v)) return false;
+  try {
+    return new URL(v).hostname.includes('.') || new URL(v).hostname === 'localhost';
+  } catch {
+    return false;
+  }
+};
 
 const toWeb = (r: SearxResult): SearchHit | null =>
-  isHttp(r.url) ? { url: r.url, title: str(r.title), description: str(r.content) } : null;
+  isHttp(r.url) ? { url: r.url, title: str(r.title), description: str(r.content), ...(str(r.publishedDate) ? { date: str(r.publishedDate) } : {}) } : null;
 
 const toImage = (r: SearxResult): ImageHit | null => {
   if (!isHttp(r.img_src)) return null;

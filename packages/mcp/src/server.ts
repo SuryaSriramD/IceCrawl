@@ -118,9 +118,15 @@ export function createIceCrawlMcpServer(o: McpServerOptions): McpServer {
       inputSchema: {
         boards: z.array(z.string().min(1).max(500)).min(1).max(25).describe('Company careers URLs or board names to read.'),
         query: z.string().max(200).optional().describe('Words that must all appear in the title, company or description.'),
-        location: z.string().max(100).optional().describe('Text the job location must contain.'),
+        titleOnly: z.boolean().optional().describe('Match the query against titles only. Put "exact phrases" in quotes.'),
+        location: z.string().max(100).optional().describe('Place the job must be in. A country or city also matches its other names and cities (India matches Bengaluru and Bangalore).'),
         remote: z.boolean().optional().describe('Only remote jobs.'),
+        maxYears: z.number().int().min(0).max(50).optional().describe('Hide jobs whose description asks for more years of experience than this.'),
+        department: z.string().max(100).optional().describe('Text the department must contain.'),
+        employmentType: z.string().max(100).optional().describe('Text the employment type must contain (e.g. intern, full time).'),
         limit: z.number().int().min(1).max(500).optional().describe('Maximum jobs to return (default 50).'),
+        offset: z.number().int().min(0).optional().describe('Skip this many matches; use nextOffset from the last answer to read on.'),
+        compact: z.boolean().optional().describe('Only title, company, location, date and URL per job.'),
         maxChars,
       },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
@@ -131,7 +137,7 @@ export function createIceCrawlMcpServer(o: McpServerOptions): McpServer {
         const r = await client.searchJobs(boards, { ...stripUndefined(filter), limit: limit ?? 50 });
         const failed = r.errors.map((e) => `${e.board}: ${e.error}`).join('; ');
         return formatJobs(
-          { source: 'search', total: r.total, jobs: r.jobs, ...(failed ? { warning: `Could not read ${r.errors.length} board(s): ${failed}` } : {}) },
+          { source: 'search', total: r.total, jobs: r.jobs, warning: [failed && `Could not read ${r.errors.length} board(s): ${failed}`, r.warning, r.nextOffset !== undefined && `More matches: call again with offset ${r.nextOffset}.`].filter(Boolean).join(' ') || undefined },
           { maxChars: mc ?? defaultMax, source: `${r.boardsRead} board(s) (${r.scanned} jobs scanned)` },
         );
       } catch (e) {
@@ -278,14 +284,15 @@ export function createIceCrawlMcpServer(o: McpServerOptions): McpServer {
       inputSchema: {
         id: z.string().min(1).describe('The batch id.'),
         skip: z.number().int().min(0).optional(),
+        pageChars: z.number().int().min(300).max(200_000).optional().describe('Characters to show per page. Default: maxChars shared by all pages.'),
         maxChars,
       },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
-    async ({ id, skip, maxChars: mc }) => {
+    async ({ id, skip, pageChars, maxChars: mc }) => {
       try {
         const status = await client.getBatchScrapeStatus(id, { skip });
-        return formatJobStatus('batch', id, status, { maxChars: mc ?? defaultMax, skip: skip ?? 0, statusTool: n('check_batch_status') });
+        return formatJobStatus('batch', id, status, { maxChars: mc ?? defaultMax, pageChars, skip: skip ?? 0, statusTool: n('check_batch_status') });
       } catch (e) {
         return fail(e);
       }

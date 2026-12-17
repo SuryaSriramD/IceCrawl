@@ -151,6 +151,10 @@ export interface JobsSearchResult {
   total: number;
   jobs: JobsResult['jobs'];
   errors: Array<{ board: string; error: string }>;
+  offset?: number;
+  nextOffset?: number;
+  truncated?: Array<{ board: string; scanned: number }>;
+  warning?: string;
 }
 
 export interface JobsResult {
@@ -355,7 +359,7 @@ export class IceCrawl {
   }
 
   /** Several company boards at once (URLs or `greenhouse:acme`-style names), one filtered list back. */
-  async searchJobs(boards: string[], filter: { query?: string; location?: string; remote?: boolean; limit?: number } = {}): Promise<JobsSearchResult> {
+  async searchJobs(boards: string[], filter: { query?: string; titleOnly?: boolean; location?: string; remote?: boolean; maxYears?: number; department?: string; employmentType?: string; limit?: number; offset?: number; compact?: boolean } = {}): Promise<JobsSearchResult> {
     return (await this.json<{ data: JobsSearchResult }>('POST', '/v2/jobs/search', { ...filter, boards })).data;
   }
 

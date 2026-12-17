@@ -85,7 +85,7 @@ export function registerSearchRoute(v2: FastifyInstance, deps: SearchRouteDeps):
         return false;
       }
     };
-    let web: SearchWebResult[] = found.web.map((h) => ({ title: h.title, description: h.description, url: h.url }));
+    let web: SearchWebResult[] = found.web.map((h) => ({ title: h.title, description: h.description, url: h.url, ...(h.date ? { date: h.date } : {}) }));
     let news: SearchNewsResult[] = found.news.map((h) => ({ title: h.title, snippet: h.snippet, url: h.url, ...(h.date ? { date: h.date } : {}) }));
     const images = found.images;
     if (n.request.ignoreInvalidURLs) {

@@ -28,10 +28,22 @@ const MAX_BOARDS = 25;
 const searchSchema = z.object({
   boards: z.array(z.string().min(1).max(500)).min(1).max(MAX_BOARDS),
   query: z.string().max(200).optional(),
+  /** Match the query against titles only, not company or description. */
+  titleOnly: z.boolean().default(false),
   location: z.string().max(100).optional(),
   remote: z.boolean().optional(),
+  /** Hide jobs whose description asks for more years of experience than this. */
+  maxYears: z.number().int().min(0).max(50).optional(),
+  department: z.string().max(100).optional(),
+  employmentType: z.string().max(100).optional(),
   limit: z.number().int().min(1).max(500).default(50),
+  /** Skip this many matches, to read the rest of a long list. */
+  offset: z.number().int().min(0).default(0),
+  /** Only title, company, location, date and URL for each job. */
+  compact: z.boolean().default(false),
 });
+/** Most jobs read from one board for a search. */
+const SCAN_CAP = 1000;
 
 const FOLLOW_PAGES = 3;
 const CAREERS_PATH = /\/(careers?|jobs?|openings|positions|vacancies|join(-us)?|work-with-us|opportunities)(\/|$)/i;
@@ -76,13 +88,33 @@ function careersLinks(links: readonly string[], pageUrl: string): string[] {
   return out.slice(0, FOLLOW_PAGES);
 }
 
-/** Case-insensitive match of every word of `query` against a job's title, company and description. */
-function matches(j: JobPosting, o: { query?: string; location?: string; remote?: boolean }): boolean {
-  const hay = `${j.title} ${j.company ?? ''} ${j.description ?? ''}`.toLowerCase();
-  if (o.query && !o.query.toLowerCase().split(/\s+/).filter(Boolean).every((w) => hay.includes(w))) return false;
+const INDIA = ['india', 'bengaluru', 'bangalore', 'gurugram', 'gurgaon', 'mumbai', 'bombay', 'delhi', 'noida', 'hyderabad', 'pune', 'chennai', 'kolkata', 'ahmedabad', 'kochi', 'jaipur', 'chandigarh', 'indore', 'coimbatore', 'thiruvananthapuram', 'trivandrum', 'mysuru', 'mysore'];
+/** Names for the same place: a location filter matching any one of a group matches them all. */
+const PLACES: string[][] = [['bengaluru', 'bangalore'], ['gurugram', 'gurgaon'], ['mumbai', 'bombay'], ['thiruvananthapuram', 'trivandrum'], ['mysuru', 'mysore']];
+
+/** The terms a location filter stands for: itself, plus every alias group it names (a country expands to its cities). */
+export function locationTerms(filter: string): string[] {
+  const f = filter.toLowerCase().trim();
+  return [...new Set([f, ...(f === 'india' ? INDIA : []), ...PLACES.filter((g) => g.includes(f)).flat()])];
+}
+
+/** `"exact phrase"` parts and loose words of a query, lower-cased. */
+export function queryTerms(query: string): string[] {
+  const terms: string[] = [];
+  const rest = query.toLowerCase().replace(/"([^"]+)"/g, (_, p: string) => (terms.push(p.trim()), ' '));
+  return [...terms, ...rest.split(/\s+/).filter(Boolean)].filter(Boolean);
+}
+
+/** Case-insensitive match of every term of `query` (a quoted phrase counts as one) against a job's title (and, unless `titleOnly`, company and description). */
+function matches(j: JobPosting, o: { query?: string; titleOnly?: boolean; location?: string; remote?: boolean; maxYears?: number; department?: string; employmentType?: string }): boolean {
+  const hay = (o.titleOnly ? j.title : `${j.title} ${j.company ?? ''} ${j.description ?? ''}`).toLowerCase();
+  if (o.query && !queryTerms(o.query).every((w) => hay.includes(w))) return false;
   const loc = (j.location ?? '').toLowerCase();
-  if (o.location && !loc.includes(o.location.toLowerCase())) return false;
+  if (o.location && !locationTerms(o.location).some((t) => loc.includes(t))) return false;
   if (o.remote === true && !(j.remote || /remote/.test(loc))) return false;
+  if (o.maxYears !== undefined && j.minYears !== undefined && j.minYears > o.maxYears) return false;
+  if (o.department && !(j.department ?? '').toLowerCase().includes(o.department.toLowerCase())) return false;
+  if (o.employmentType && !(j.employmentType ?? '').toLowerCase().includes(o.employmentType.toLowerCase())) return false;
   return true;
 }
 
@@ -98,7 +130,9 @@ export function registerJobBoardRoute(v2: FastifyInstance, deps: JobBoardRouteDe
     try {
       return await listBoardJobs(board, get, limit);
     } catch (err) {
-      throw new IceCrawlError('TARGET_ERROR', `Could not read the ${board.kind} job board "${board.id}": ${err instanceof Error ? err.message : String(err)}`);
+      const msg = err instanceof Error ? err.message : String(err);
+      const hint = msg.includes('404') ? ` No board with that name exists; pass the company's careers page URL instead and IceCrawl will find its board.` : '';
+      throw new IceCrawlError('TARGET_ERROR', `Could not read the ${board.kind} job board "${board.id}": ${msg}.${hint}`);
     }
   };
 
@@ -157,26 +191,28 @@ export function registerJobBoardRoute(v2: FastifyInstance, deps: JobBoardRouteDe
   v2.post('/jobs/search', async (req) => {
     const parsed = searchSchema.safeParse(req.body);
     if (!parsed.success) throw bad(parsed.error);
-    const { boards, limit, ...filter } = parsed.data;
+    const { boards, limit, offset, compact, ...filter } = parsed.data;
     const entries = [...new Set(boards.map((b) => b.trim()))];
     for (const e of entries) {
       if (!shorthandBoard(e) && !z.string().url().safeParse(e).success) throw new IceCrawlError('VALIDATION', `boards: "${e}" is neither a URL nor a board such as greenhouse:acme`);
     }
     const results = await mapPool(entries, 4, async (entry) => {
       try {
-        return { entry, r: await read(entry, 200, req.apiKeyId) };
+        return { entry, r: await read(entry, SCAN_CAP, req.apiKeyId) };
       } catch (err) {
         return { entry, error: err instanceof Error ? err.message : String(err) };
       }
     });
     const jobs: JobPosting[] = [];
     const errors: Array<{ board: string; error: string }> = [];
+    const truncated: Array<{ board: string; scanned: number }> = [];
     let scanned = 0;
     for (const x of results) {
       if ('error' in x) errors.push({ board: x.entry, error: x.error ?? 'failed' });
       else if (!x.r.ok) errors.push({ board: x.entry, error: String(x.r.payload.error ?? x.r.payload.code ?? 'not readable') });
       else {
         scanned += x.r.data.total;
+        if (x.r.data.total >= SCAN_CAP) truncated.push({ board: x.entry, scanned: x.r.data.total });
         jobs.push(...x.r.data.jobs.filter((j) => matches(j, filter)));
       }
     }
@@ -184,6 +220,20 @@ export function registerJobBoardRoute(v2: FastifyInstance, deps: JobBoardRouteDe
     const words = (filter.query ?? '').toLowerCase().split(/\s+/).filter(Boolean);
     const inTitle = (j: JobPosting) => (words.every((w) => j.title.toLowerCase().includes(w)) ? 0 : 1);
     jobs.sort((a, b) => inTitle(a) - inTitle(b));
-    return { success: true, data: { boardsRead: entries.length - errors.length, scanned, total: jobs.length, jobs: jobs.slice(0, limit), errors } };
+    const page = jobs.slice(offset, offset + limit);
+    const shown = compact ? page.map((j) => ({ title: j.title, company: j.company, location: j.location, postedAt: j.postedAt, url: j.url })) : page;
+    return {
+      success: true,
+      data: {
+        boardsRead: entries.length - errors.length,
+        scanned,
+        total: jobs.length,
+        offset,
+        ...(offset + limit < jobs.length ? { nextOffset: offset + limit } : {}),
+        jobs: shown,
+        errors,
+        ...(truncated.length ? { truncated, warning: `${truncated.length} board(s) have more than ${SCAN_CAP} jobs; only the first ${SCAN_CAP} of each were searched.` } : {}),
+      },
+    };
   });
 }

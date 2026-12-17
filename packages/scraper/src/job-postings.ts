@@ -7,6 +7,9 @@ export interface JobPosting {
   location?: string;
   remote?: boolean;
   employmentType?: string;
+  department?: string;
+  /** Smallest years of experience the description asks for, when it says so. */
+  minYears?: number;
   salary?: string;
   postedAt?: string;
   validThrough?: string;

@@ -126,6 +126,8 @@ async function analyze(engine: string, result: EngineResult, n: NormalizedScrape
     html: kind === 'html' ? text : '',
     markdown,
     truncated: result.truncated,
+    requestedUrl: n.request.url,
+    finalUrl: result.finalUrl,
     unsupportedContentType: kind === 'unsupported' ? `${result.contentType || 'unknown'}${unreadable ? ` (${unreadable})` : ''}` : undefined,
   });
 

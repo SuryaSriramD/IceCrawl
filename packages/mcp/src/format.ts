@@ -143,7 +143,7 @@ export function formatJobStatus(
   kind: 'crawl' | 'batch',
   id: string,
   s: JobStatusResponse,
-  o: { maxChars: number; skip: number; statusTool: string },
+  o: { maxChars: number; skip: number; statusTool: string; pageChars?: number },
 ): CallToolResult {
   const lines = [`IceCrawl ${kind} ${id}: status ${s.status} · ${s.completed}/${s.total} pages completed · ${s.creditsUsed} page(s) metered`];
   if (s.data.length === 0) {
@@ -158,7 +158,7 @@ export function formatJobStatus(
     return { content: [text(lines.join('\n'))] };
   }
 
-  const perPage = Math.max(300, Math.floor(o.maxChars / s.data.length));
+  const perPage = o.pageChars ?? Math.max(300, Math.floor(o.maxChars / s.data.length));
   let used = 0;
   const blocks: string[] = [];
   for (const [i, d] of s.data.entries()) {
@@ -171,6 +171,9 @@ export function formatJobStatus(
       `Page ${n}: ${d.metadata.url}${d.metadata.title ? ` · ${d.metadata.title}` : ''} · verdict ${d.trust.verdict} · receipt ${d.trust.receiptId}${mark}\n${wrapUntrusted(body.text, d.metadata.url)}`,
     );
     used += body.text.length;
+  }
+  if (s.status === 'completed' && s.completed < s.total) {
+    lines.push(`Only ${s.completed} of ${s.total} pages were returned; the other ${s.total - s.completed} failed or were blocked and are not listed here. The job errors endpoint says why for each.`);
   }
   const shown = blocks.length;
   const nextSkip = o.skip + shown;

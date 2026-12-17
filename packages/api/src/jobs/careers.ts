@@ -70,6 +70,7 @@ async function greenhouse(slug: string, get: JsonFetcher): Promise<JobPosting[]>
     title: str(j.title) ?? '',
     company: str(j.company_name) ?? slug,
     location: str(rec(j.location).name),
+    department: str(rec(arr(j.departments)[0]).name),
     postedAt: iso(j.first_published ?? j.updated_at),
     // Greenhouse sends the description as escaped HTML: unescape once, then strip the tags
     description: typeof j.content === 'string' ? clip(htmlToText(htmlToText(j.content))) : undefined,
@@ -89,6 +90,7 @@ async function lever(slug: string, get: JsonFetcher): Promise<JobPosting[]> {
       location: str(c.location),
       remote: str(j.workplaceType) === 'remote' ? true : undefined,
       employmentType: str(c.commitment),
+      department: str(c.department) ?? str(c.team),
       postedAt: iso(j.createdAt),
       description: clip(str(j.descriptionPlain)),
       url: str(j.hostedUrl),
@@ -106,6 +108,7 @@ async function ashby(slug: string, get: JsonFetcher): Promise<JobPosting[]> {
     location: str(j.location),
     remote: j.isRemote === true ? true : undefined,
     employmentType: str(j.employmentType),
+    department: str(j.department) ?? str(j.team),
     salary: str(rec(j.compensation).compensationTierSummary),
     postedAt: iso(j.publishedAt),
     description: clip(str(j.descriptionPlain)),
@@ -125,6 +128,7 @@ async function smartrecruiters(slug: string, get: JsonFetcher, limit: number): P
       location: [str(l.city), str(l.region), str(l.country)?.toUpperCase()].filter(Boolean).join(', ') || undefined,
       remote: l.remote === true ? true : undefined,
       employmentType: str(rec(j.typeOfEmployment).label),
+      department: str(rec(j.department).label),
       postedAt: iso(j.releasedDate),
       url: typeof j.id === 'string' ? `https://jobs.smartrecruiters.com/${slug}/${j.id}` : undefined,
       source: 'smartrecruiters' as const,
@@ -140,6 +144,7 @@ async function recruitee(slug: string, get: JsonFetcher): Promise<JobPosting[]> 
     location: str(j.location),
     remote: j.remote === true ? true : undefined,
     employmentType: str(j.employment_type_code),
+    department: str(j.department),
     postedAt: iso(j.published_at),
     description: typeof j.description === 'string' ? clip(htmlToText(j.description)) : undefined,
     url: str(j.careers_url),
@@ -172,6 +177,12 @@ async function workday(id: string, get: JsonFetcher, limit: number): Promise<Job
   return out;
 }
 
+/** The smallest "N years" / "N+ years" / "N-M years" a description asks for, else undefined. */
+export function minYears(description?: string): number | undefined {
+  const found = [...(description ?? '').matchAll(/\b(\d{1,2})\s*(?:\+|-\s*\d{1,2}|to\s*\d{1,2})?\s*(?:years?|yrs?)\b/gi)].map((m) => Number(m[1]));
+  return found.length ? Math.min(...found) : undefined;
+}
+
 /** Every open job of a supported board, in one shape. `limit` caps what is returned. */
 export async function listBoardJobs(board: AtsBoard, get: JsonFetcher, limit = 200): Promise<JobPosting[]> {
   const jobs = await (() => {
@@ -190,19 +201,27 @@ export async function listBoardJobs(board: AtsBoard, get: JsonFetcher, limit = 2
         return workday(board.id, get, limit);
     }
   })();
-  return jobs.filter((j) => j.title).slice(0, limit);
+  return jobs.filter((j) => j.title).slice(0, limit).map((j) => ({ ...j, minYears: j.minYears ?? minYears(j.description) }));
 }
 
 /** Reads a public JSON API over HTTPS. Hosts come only from `detectBoard`, never from request input, so there is nothing to point at a private network. */
 export function makeJsonFetcher(o: { timeoutMs?: number; maxBytes?: number } = {}): JsonFetcher {
   const maxBytes = o.maxBytes ?? 20 * 1024 * 1024;
   return async (url, body) => {
-    const res = await fetch(url, {
-      method: body === undefined ? 'GET' : 'POST',
-      headers: { accept: 'application/json', 'user-agent': 'IceCrawl', ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      signal: AbortSignal.timeout(o.timeoutMs ?? 20_000),
-    });
+    let res!: Response;
+    // a rate-limited call (Workday does this) waits as long as the server asks, up to 10 s, and tries again twice
+    for (let attempt = 0; attempt < 3; attempt++) {
+      res = await fetch(url, {
+        method: body === undefined ? 'GET' : 'POST',
+        headers: { accept: 'application/json', 'user-agent': 'IceCrawl', ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        signal: AbortSignal.timeout(o.timeoutMs ?? 20_000),
+      });
+      if (res.status !== 429 || attempt === 2) break;
+      const wait = Number(res.headers.get('retry-after'));
+      await new Promise((r) => setTimeout(r, Math.min(10_000, Number.isFinite(wait) && wait > 0 ? wait * 1000 : 1000 * 2 ** attempt)));
+    }
+    if (res.status === 429) throw new Error('rate limited (HTTP 429)');
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const text = await res.text();
     if (text.length > maxBytes) throw new Error('response too large');

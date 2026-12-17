@@ -7,6 +7,9 @@ export interface ClassifyInput {
   markdown: string;
   truncated?: boolean;
   unsupportedContentType?: string;
+  /** The address asked for and the one the page came from, to spot a redirect to a general listing. */
+  requestedUrl?: string;
+  finalUrl?: string;
 }
 
 export interface Classification {
@@ -29,6 +32,26 @@ const CHALLENGE_TITLE =
 const JS_REQUIRED = /(enable javascript|javascript is (required|disabled)|requires javascript|turn on javascript)/i;
 const SIGN_IN = /\b(sign|log)[\s-]?in\b|\blogin\b|\bauthenticat/i;
 const NOT_FOUND = /\b(404|page not found|not found|doesn'?t exist|does not exist|no longer available)\b/i;
+
+/** A job page that says the job is gone, in the body rather than the title. */
+const JOB_CLOSED = /\b(this (job|position|role|posting|requisition|opening|vacancy) (is )?(no longer (available|open|accepting)|has (been )?(closed|removed|filled|expired))|(job|position|role|posting|requisition) (was|has been) (removed|closed|filled)|no longer accepting applications|(job|position|role) (you('re| are) looking for )?(doesn'?t|does not) exist|the job you requested)\b/i;
+
+/** A deep address (an id, a long slug) that ended on a shorter one with no id, e.g. /jobs/123456 -> /careers. */
+function redirectedToListing(requested?: string, final?: string): boolean {
+  if (!requested || !final) return false;
+  try {
+    const a = new URL(requested);
+    const b = new URL(final);
+    if (a.hostname.replace(/^www\./, '') !== b.hostname.replace(/^www\./, '') && !b.hostname.endsWith(a.hostname.split('.').slice(-2).join('.'))) return false;
+    const segs = (u: URL) => u.pathname.split('/').filter(Boolean);
+    const [sa, sb] = [segs(a), segs(b)];
+    const hasId = (s: string[]) => s.some((x) => /\d{4,}|^[0-9a-f]{8}-[0-9a-f]{4}-|^R-?\d+/i.test(x)) || s.length >= 3;
+    const jobby = /\b(jobs?|careers?|positions?|openings?|vacanc|requisition)/i;
+    return jobby.test(a.pathname) && hasId(sa) && !hasId(sb) && sb.length < sa.length && `${a.pathname}`.replace(/\/$/, '') !== b.pathname.replace(/\/$/, '');
+  } catch {
+    return false;
+  }
+}
 
 const result = (verdict: Verdict, confidence: number, ...reasons: string[]): Classification => ({
   verdict,
@@ -87,6 +110,8 @@ export function classify(i: ClassifyInput): Classification {
   if ((NOT_FOUND.test(title) || NOT_FOUND.test(firstHeading(text))) && len < 1500) {
     return result('soft_404', 0.8, 'not_found_wording_on_short_page');
   }
+  if (JOB_CLOSED.test(text) && len < 6000) return result('soft_404', 0.8, 'job_closed_wording');
+  if (redirectedToListing(i.requestedUrl, i.finalUrl)) return result('soft_404', 0.75, 'redirected_to_listing_page');
   if (i.html.length > 50_000 && len < 200) return result('uncertain', 0.6, 'low_text_ratio');
 
   return result('ok', len >= 500 ? 0.95 : 0.8);
