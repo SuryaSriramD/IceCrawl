@@ -71,6 +71,8 @@ async function greenhouse(slug: string, get: JsonFetcher): Promise<JobPosting[]>
     company: str(j.company_name) ?? slug,
     location: str(rec(j.location).name),
     department: str(rec(arr(j.departments)[0]).name),
+    // custom fields the company set, e.g. "Employment Type: Full-time"
+    employmentType: str(arr(j.metadata).find((m) => /employment|job type|commitment|contract/i.test(String(m.name)))?.value),
     postedAt: iso(j.first_published ?? j.updated_at),
     // Greenhouse sends the description as escaped HTML: unescape once, then strip the tags
     description: typeof j.content === 'string' ? clip(htmlToText(htmlToText(j.content))) : undefined,

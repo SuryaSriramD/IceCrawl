@@ -158,7 +158,7 @@ export function formatJobStatus(
     return { content: [text(lines.join('\n'))] };
   }
 
-  const perPage = o.pageChars ?? Math.max(300, Math.floor(o.maxChars / s.data.length));
+  const perPage = o.pageChars ?? Math.max(1500, Math.floor(o.maxChars / s.data.length));
   let used = 0;
   const blocks: string[] = [];
   for (const [i, d] of s.data.entries()) {
