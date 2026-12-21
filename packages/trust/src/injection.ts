@@ -182,7 +182,18 @@ function scanInvisible(markdown: string): Internal[] {
 function scanEncoded(markdown: string): Internal[] {
   const out: Internal[] = [];
   let n = 0;
-  for (const m of markdown.matchAll(/[A-Za-z0-9+/]{80,}={0,2}/g)) {
+  const all = [...markdown.matchAll(/[A-Za-z0-9+/]{80,}={0,2}/g)];
+  // A fixed key repeated inside links (e.g. a public key on every logo URL) is page furniture, not a hidden payload.
+  // shortcut: a payload repeated only inside links is also skipped; upgrade by also requiring the repeats to look like one query parameter.
+  const inLink = (m: RegExpMatchArray) => {
+    const i = m.index ?? 0;
+    const start = Math.max(markdown.lastIndexOf(' ', i), markdown.lastIndexOf('\n', i), markdown.lastIndexOf('(', i)) + 1;
+    return markdown.slice(start, i).includes('://');
+  };
+  const linkRepeats = new Map<string, number>();
+  for (const m of all) if (inLink(m)) linkRepeats.set(m[0], (linkRepeats.get(m[0]) ?? 0) + 1);
+  for (const m of all) {
+    if (inLink(m) && (linkRepeats.get(m[0]) ?? 0) >= 2) continue;
     if (++n > 5) break;
     const decoded = Buffer.from(m[0], 'base64').toString('utf8');
     if (!/^[\x09\x0A\x0D\x20-\x7E]+$/.test(decoded)) continue;

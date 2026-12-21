@@ -14,6 +14,23 @@ function input(over: Partial<ClassifyInput>): ClassifyInput {
 }
 
 describe('classify', () => {
+  it.each([
+    'Sorry, this position has been filled.',
+    'Applications for this role are now closed.',
+    'We are no longer accepting any more applications for this job.',
+    'This job posting has expired.',
+  ])('flags closed-job wording: %s', (line) => {
+    const c = classify(input({ markdown: `${line}\n\n${longText}` }));
+    expect(c.verdict).toBe('soft_404');
+    expect(c.reasons).toContain('job_closed_wording');
+  });
+
+  it('flags a job whose schema.org validThrough has passed, and not one still open', () => {
+    const page = (d: string) => `<html><head><title>Engineer</title><script type="application/ld+json">{"@type":"JobPosting","validThrough":"${d}"}</script></head><body>${longText}</body></html>`;
+    expect(classify(input({ html: page('2020-01-01T00:00:00Z') })).reasons).toContain('job_valid_through_passed');
+    expect(classify(input({ html: page('2099-01-01T00:00:00Z') })).verdict).toBe('ok');
+  });
+
   it('accepts a normal page with high confidence', () => {
     const c = classify(input({}));
     expect(c.verdict).toBe('ok');

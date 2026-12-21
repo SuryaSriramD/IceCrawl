@@ -151,7 +151,7 @@ export function registerJobRoutes(v2: FastifyInstance, deps: { store: Store; use
     await deps.store.reserveUrls(id, n.urls.length);
     const job = (await deps.store.getJob(id))!;
     await sendWebhook(j.queues, job, 'started', []);
-    await j.queues.addPages(n.urls.map((url) => ({ jobId: id, url, depth: 0, external: false })));
+    await j.queues.addPages(n.urls.map((url) => ({ jobId: id, url, depth: 0, external: false, priority: n.urls.length })));
     return {
       success: true,
       id,

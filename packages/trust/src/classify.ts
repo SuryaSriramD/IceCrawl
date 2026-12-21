@@ -34,7 +34,16 @@ const SIGN_IN = /\b(sign|log)[\s-]?in\b|\blogin\b|\bauthenticat/i;
 const NOT_FOUND = /\b(404|page not found|not found|doesn'?t exist|does not exist|no longer available)\b/i;
 
 /** A job page that says the job is gone, in the body rather than the title. */
-const JOB_CLOSED = /\b(this (job|position|role|posting|requisition|opening|vacancy) (is )?(no longer (available|open|accepting)|has (been )?(closed|removed|filled|expired))|(job|position|role|posting|requisition) (was|has been) (removed|closed|filled)|no longer accepting applications|(job|position|role) (you('re| are) looking for )?((doesn'?t|does not) exist|(is|was) (not|no longer) (available|found|open))|the job you requested)\b/i;
+const JOB_CLOSED = /\b(this (job|position|role|posting|requisition|opening|vacancy|listing|job posting) (is |was )?(no longer (available|open|accepting|active|taking)|(has |have )?(been )?(closed|removed|filled|expired|deactivated|archived|unpublished)|not (available|open|active|accepting)( anymore)?)|(job|position|role|posting|requisition|opening|vacancy) (was|has been|is) (removed|closed|filled|expired|deactivated)|(no longer|not) (accepting|taking|receiving) (any )?(more )?applications?|applications? (for this (job|position|role) )?(are|is|have been) (now )?closed|(job|position|role) (you('re| are) looking for )?((doesn'?t|does not) exist|(is|was) (not|no longer) (available|found|open))|the job you requested|(job|position|role|posting) (listing )?(has )?expired|(unfortunately|sorry),? (this|the) (job|position|role)[^.\n]{0,40}(closed|filled|no longer|unavailable))\b/i;
+
+/** schema.org JobPosting validThrough that is already in the past. */
+function jobExpired(html: string, now = Date.now()): boolean {
+  for (const m of html.matchAll(/"validThrough"\s*:\s*"([^"]{8,40})"/g)) {
+    const t = Date.parse(m[1]);
+    if (Number.isFinite(t) && t < now - 86_400_000) return true;
+  }
+  return false;
+}
 
 /** A deep address (an id, a long slug) that ended on a shorter one with no id, e.g. /jobs/123456 -> /careers. */
 function redirectedToListing(requested?: string, final?: string): boolean {
@@ -110,7 +119,9 @@ export function classify(i: ClassifyInput): Classification {
   if ((NOT_FOUND.test(title) || NOT_FOUND.test(firstHeading(text))) && len < 1500) {
     return result('soft_404', 0.8, 'not_found_wording_on_short_page');
   }
-  if (JOB_CLOSED.test(text) && len < 6000) return result('soft_404', 0.8, 'job_closed_wording');
+  // a closed-job banner can sit above a still-rendered description, so a match near the top counts on longer pages too
+  if (JOB_CLOSED.test(len < 6000 ? text : text.slice(0, 800))) return result('soft_404', 0.8, 'job_closed_wording');
+  if (jobExpired(i.html)) return result('soft_404', 0.75, 'job_valid_through_passed');
   if (i.finalUrl && /[?&]error=true\b/.test(i.finalUrl) && /greenhouse\.io/.test(i.finalUrl)) return result('soft_404', 0.85, 'greenhouse_closed_job_redirect');
   if (redirectedToListing(i.requestedUrl, i.finalUrl)) return result('soft_404', 0.75, 'redirected_to_listing_page');
   if (i.html.length > 50_000 && len < 200) return result('uncertain', 0.6, 'low_text_ratio');

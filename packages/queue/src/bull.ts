@@ -55,7 +55,14 @@ export class BullQueues implements JobQueues {
       items.map((i) => ({
         name: 'page',
         data: { kind: 'page' as const, ...i },
-        opts: { attempts: this.maxAttempts, backoff: { type: 'exponential', delay: 2000 }, removeOnComplete: true, removeOnFail: 1000 },
+        opts: {
+          attempts: this.maxAttempts,
+          backoff: { type: 'exponential', delay: 2000 },
+          removeOnComplete: true,
+          removeOnFail: 1000,
+          // BullMQ: lower number runs first, valid range 1..2^21.
+          ...(i.priority ? { priority: Math.min(Math.max(Math.floor(i.priority), 1), 2_097_152) } : {}),
+        },
       })),
     );
   }

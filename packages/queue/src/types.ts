@@ -4,6 +4,8 @@ export interface PageJobData {
   url: string;
   depth: number;
   external: boolean;
+  /** Size of the owning job; smaller jobs run first so a 4-page batch is not stuck behind a 50-page one. */
+  priority?: number;
 }
 
 export interface DiscoverJobData {

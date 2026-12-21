@@ -159,7 +159,7 @@ async function discover(deps: JobDeps, job: JobRecord): Promise<{ delayMs?: numb
       return {};
     }
     await deps.queues.addPages(
-      fresh.slice(0, granted).map((url): Omit<PageJobData, 'kind'> => ({ jobId: job.id, url, depth: 0, external: external.get(url) ?? false })),
+      fresh.slice(0, granted).map((url): Omit<PageJobData, 'kind'> => ({ jobId: job.id, url, depth: 0, external: external.get(url) ?? false, priority: job.limit })),
     );
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -246,6 +246,6 @@ async function discoverLinks(deps: JobDeps, job: JobRecord, crawl: CrawlRequest,
   const granted = await deps.store.reserveUrls(job.id, fresh.length);
   if (granted === 0) return;
   await deps.queues.addPages(
-    fresh.slice(0, granted).map((url) => ({ jobId: job.id, url, depth: data.depth + 1, external: candidates.get(url) ?? false })),
+    fresh.slice(0, granted).map((url) => ({ jobId: job.id, url, depth: data.depth + 1, external: candidates.get(url) ?? false, priority: job.limit })),
   );
 }
