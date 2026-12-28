@@ -4,6 +4,7 @@ All notable changes to IceCrawl. The project follows semantic versioning once 1.
 
 ## Unreleased
 
+- `maxYears` also reads the years a job title asks for ("Backend Engineer (Experience : 4-8 yrs)", "SDE II | 3+ years"), before the description.
 - Job search takes a company name, suggests the right board after a 404, keeps the job type in compact rows and matches it regardless of spaces and hyphens.
 - `maxYears` reads the experience asked rather than the smallest number of years anywhere in the text, and now works for Lever requirement lists and schema.org pages.
 - A Cloudflare bot check (seen on Workday) is reported as such instead of being retried as a rate limit.

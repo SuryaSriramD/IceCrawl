@@ -228,11 +228,24 @@ export function minYears(description?: string): number | undefined {
   return asked;
 }
 
-/** Fills the job type and years asked that a source leaves out but the title or description states. */
+/**
+ * The years a job title asks for, e.g. "Backend Engineer (Experience : 4-8 yrs)" or "SDE II | 3+ years".
+ * A title has no room for company history, so any "N years" in it is the experience asked unless it says "old" or "ago".
+ */
+export function titleYears(title?: string): number | undefined {
+  for (const m of (title ?? '').matchAll(YEARS)) {
+    if (/^\s*(ago|old)\b/i.test((title ?? '').slice(m.index + m[0].length))) continue;
+    const word = YEAR_WORDS.indexOf(m[1].toLowerCase());
+    return word >= 0 ? word + 1 : Number(m[1]);
+  }
+  return undefined;
+}
+
+/** Fills the job type and years asked that a source leaves out but the title or description states; the title wins over the description. */
 export const withDerived = (j: JobPosting): JobPosting => ({
   ...j,
   employmentType: j.employmentType ?? (/\bintern(ship)?\b/i.test(j.title) ? 'Intern' : undefined),
-  minYears: j.minYears ?? minYears(j.description),
+  minYears: j.minYears ?? titleYears(j.title) ?? minYears(j.description),
 });
 
 /** Every open job of a supported board, in one shape. `limit` caps what is returned. */

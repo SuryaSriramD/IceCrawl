@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { jobPostingsFromHtml } from '@icecrawl/scraper';
-import { detectBoard, findBoard, listBoardJobs, makeJsonFetcher, minYears, type JsonFetcher } from '../src/jobs/careers';
+import { detectBoard, findBoard, listBoardJobs, makeJsonFetcher, minYears, titleYears, withDerived, type JsonFetcher } from '../src/jobs/careers';
 import { fakeEngine, makeApp, article } from './helpers';
 
 const ld = (o: unknown) => `<script type="application/ld+json">${JSON.stringify(o)}</script>`;
@@ -120,6 +120,20 @@ describe('years asked, job type and bot checks', () => {
     ['We have 20 years of experience. You bring 2 years in sales.', 2],
     ['Founded 10 years ago. Applicants must be 18 years old.', undefined],
   ])('%s', (text, years) => expect(minYears(text)).toBe(years));
+
+  it.each([
+    ['Senior Backend Engineer (Experience : 4-8 yrs)', 4],
+    ['SDE II | 3+ years', 3],
+    ['Data Analyst - 2 to 4 Years', 2],
+    ['Software Engineer', undefined],
+    ['Coach for 10 year old players', undefined],
+  ])('title %s', (title, years) => expect(titleYears(title)).toBe(years));
+
+  it('reads years from the title before the description', () => {
+    expect(withDerived({ title: 'Backend Engineer (Experience : 4-8 yrs)', description: 'Freshers and 1 year of experience welcome.' } as never).minYears).toBe(4);
+    expect(withDerived({ title: 'Backend Engineer', description: 'You have 2+ years of experience.' } as never).minYears).toBe(2);
+    expect(withDerived({ title: 'Backend Engineer (5+ years)', minYears: 1 } as never).minYears).toBe(1);
+  });
 
   it('finds a board by company name, filters job types loosely and keeps the type in compact rows', async () => {
     const t = await makeApp({
