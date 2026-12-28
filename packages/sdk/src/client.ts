@@ -197,7 +197,35 @@ const query = (o: Record<string, unknown>): string => {
   return q.size > 0 ? `?${q}` : '';
 };
 
+/** Starting, reading or cancelling a job only touches the server's own queue and store, so a slow answer means the server cannot be reached. */
+const START_TIMEOUT_MS = 30_000;
+const READ_TIMEOUT_MS = 60_000;
+/** Calls that read many pages before they answer; the slowest real job search took 137 seconds. */
+const LONG_TIMEOUT_MS = 200_000;
+
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+export interface ActorInfo {
+  name: string;
+  title: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+export interface ActorRun {
+  id: string;
+  actor: string;
+  status: 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'ABORTED';
+  input: Record<string, unknown>;
+  itemCount: number;
+  startedAt: string;
+  finishedAt?: string;
+  expiresAt: string;
+  stats?: Record<string, number>;
+  warning?: string;
+  error?: string;
+  code?: string;
+}
 
 export class IceCrawl {
   readonly apiUrl: string;
@@ -212,7 +240,7 @@ export class IceCrawl {
     this.timeoutMs = o.timeoutMs ?? 330_000;
   }
 
-  private send(method: string, path: string, body?: unknown): Promise<Response> {
+  private send(method: string, path: string, body?: unknown, timeoutMs = this.timeoutMs): Promise<Response> {
     const headers: Record<string, string> = { accept: 'application/json' };
     if (this.apiKey) headers.authorization = `Bearer ${this.apiKey}`;
     // a FormData body sets its own multipart content type (with the boundary)
@@ -222,7 +250,7 @@ export class IceCrawl {
       method,
       headers,
       body: body === undefined ? undefined : form ? body : JSON.stringify(body),
-      signal: AbortSignal.timeout(this.timeoutMs),
+      signal: AbortSignal.timeout(Math.min(timeoutMs, this.timeoutMs)),
     });
   }
 
@@ -242,8 +270,8 @@ export class IceCrawl {
     );
   }
 
-  private async json<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const res = await this.send(method, path, body);
+  private async json<T>(method: string, path: string, body?: unknown, timeoutMs?: number): Promise<T> {
+    const res = await this.send(method, path, body, timeoutMs);
     const text = await res.text();
     if (!res.ok) return this.fail(res, text);
     try {
@@ -261,7 +289,9 @@ export class IceCrawl {
   }
 
   async scrape(url: string, options: ScrapeOptions = {}): Promise<ScrapeDocument> {
-    return (await this.json<{ data: ScrapeDocument }>('POST', '/v2/scrape', { ...options, url })).data;
+    // `timeout` limits reading the page; a language model that writes json or a summary runs after it
+    const model = options.formats?.some((f) => ['json', 'summary'].includes(typeof f === 'string' ? f : (f as { type: string }).type));
+    return (await this.json<{ data: ScrapeDocument }>('POST', '/v2/scrape', { ...options, url }, model ? undefined : (options.timeout ?? 60_000) + 15_000)).data;
   }
 
   /** Uploads a file (pdf, docx, xlsx, pptx, odt, ods, odp, epub, rtf, csv, html, txt) and returns it as a scrape document with a receipt. */
@@ -339,6 +369,25 @@ export class IceCrawl {
     }
   }
 
+  /** The actors (ready-made scrapers) this server can run, with the JSON Schema of their input. */
+  async listActors(): Promise<ActorInfo[]> {
+    return (await this.json<{ actors: ActorInfo[] }>('GET', '/v2/actors')).actors;
+  }
+  runActor(name: string, input: Record<string, unknown> = {}): Promise<{ id: string }> {
+    return this.json('POST', `/v2/actors/${encodeURIComponent(name)}/runs`, input);
+  }
+  /** Failed and aborted runs are returned as data (`status`, `error`, `code`), not thrown. */
+  getActorRun(id: string): Promise<ActorRun> {
+    return this.json('GET', `/v2/actor-runs/${id}`);
+  }
+  abortActorRun(id: string): Promise<ActorRun> {
+    return this.json('POST', `/v2/actor-runs/${id}/abort`, {});
+  }
+  /** The results stored so far; readable while the run is still going. */
+  getActorItems(id: string, o: { offset?: number; limit?: number } = {}): Promise<{ total: number; offset: number; items: Array<Record<string, unknown>> }> {
+    return this.json('GET', `/v2/actor-runs/${id}/items?offset=${o.offset ?? 0}&limit=${o.limit ?? 1000}`);
+  }
+
   /** Opens a browser session. Running code in it needs ICECRAWL_INTERACT_CODE=true on the server (docs/interact.md). */
   async createInteractSession(o: { ttl?: number; activityTtl?: number } = {}): Promise<InteractSession> {
     const r = await this.json<{ id: string; expiresAt: string; warning?: string }>('POST', '/v2/interact', o);
@@ -357,29 +406,29 @@ export class IceCrawl {
 
   /** The open jobs of a careers page or job board (Greenhouse, Lever, Ashby, Workday, SmartRecruiters, Recruitee, or schema.org data on the page). */
   async jobs(url: string, options: { limit?: number } = {}): Promise<JobsResult> {
-    return (await this.json<{ data: JobsResult }>('POST', '/v2/jobs', { ...options, url })).data;
+    return (await this.json<{ data: JobsResult }>('POST', '/v2/jobs', { ...options, url }, LONG_TIMEOUT_MS)).data;
   }
 
   /** Several company boards at once (URLs or `greenhouse:acme`-style names), one filtered list back. */
   async searchJobs(boards: string[], filter: { query?: string; titleOnly?: boolean; location?: string; remote?: boolean; maxYears?: number; department?: string; employmentType?: string; limit?: number; offset?: number; compact?: boolean } = {}): Promise<JobsSearchResult> {
-    return (await this.json<{ data: JobsSearchResult }>('POST', '/v2/jobs/search', { ...filter, boards })).data;
+    return (await this.json<{ data: JobsSearchResult }>('POST', '/v2/jobs/search', { ...filter, boards }, LONG_TIMEOUT_MS)).data;
   }
 
   async map(url: string, options: MapOptions = {}): Promise<MapLink[]> {
-    return (await this.json<{ links: MapLink[] }>('POST', '/v2/map', { ...options, url })).links;
+    return (await this.json<{ links: MapLink[] }>('POST', '/v2/map', { ...options, url }, LONG_TIMEOUT_MS)).links;
   }
 
   startCrawl(url: string, options: CrawlOptions = {}): Promise<JobStartResponse> {
-    return this.json('POST', '/v2/crawl', { ...options, url });
+    return this.json('POST', '/v2/crawl', { ...options, url }, START_TIMEOUT_MS);
   }
   getCrawlStatus(id: string, o: { skip?: number } = {}): Promise<JobStatusResponse> {
-    return this.json('GET', `/v2/crawl/${id}${o.skip ? `?skip=${o.skip}` : ''}`);
+    return this.json('GET', `/v2/crawl/${id}${o.skip ? `?skip=${o.skip}` : ''}`, undefined, READ_TIMEOUT_MS);
   }
   async cancelCrawl(id: string): Promise<void> {
-    await this.json('DELETE', `/v2/crawl/${id}`);
+    await this.json('DELETE', `/v2/crawl/${id}`, undefined, START_TIMEOUT_MS);
   }
   getCrawlErrors(id: string): Promise<JobErrorsResponse> {
-    return this.json('GET', `/v2/crawl/${id}/errors`);
+    return this.json('GET', `/v2/crawl/${id}/errors`, undefined, READ_TIMEOUT_MS);
   }
   async crawl(url: string, options: CrawlOptions = {}, wait: WaitOptions = {}): Promise<JobStatusResponse> {
     const { id } = await this.startCrawl(url, options);
@@ -387,16 +436,16 @@ export class IceCrawl {
   }
 
   startBatchScrape(urls: string[], options: BatchOptions = {}): Promise<JobStartResponse> {
-    return this.json('POST', '/v2/batch/scrape', { ...options, urls });
+    return this.json('POST', '/v2/batch/scrape', { ...options, urls }, START_TIMEOUT_MS);
   }
   getBatchScrapeStatus(id: string, o: { skip?: number } = {}): Promise<JobStatusResponse> {
-    return this.json('GET', `/v2/batch/scrape/${id}${o.skip ? `?skip=${o.skip}` : ''}`);
+    return this.json('GET', `/v2/batch/scrape/${id}${o.skip ? `?skip=${o.skip}` : ''}`, undefined, READ_TIMEOUT_MS);
   }
   async cancelBatchScrape(id: string): Promise<void> {
-    await this.json('DELETE', `/v2/batch/scrape/${id}`);
+    await this.json('DELETE', `/v2/batch/scrape/${id}`, undefined, START_TIMEOUT_MS);
   }
   getBatchScrapeErrors(id: string): Promise<JobErrorsResponse> {
-    return this.json('GET', `/v2/batch/scrape/${id}/errors`);
+    return this.json('GET', `/v2/batch/scrape/${id}/errors`, undefined, READ_TIMEOUT_MS);
   }
   async batchScrape(urls: string[], options: BatchOptions = {}, wait: WaitOptions = {}): Promise<JobStatusResponse> {
     const { id } = await this.startBatchScrape(urls, options);
@@ -404,7 +453,7 @@ export class IceCrawl {
   }
 
   search(query: string, options: SearchOptions = {}): Promise<SearchResponse> {
-    return this.json('POST', '/v2/search', { ...options, query });
+    return this.json('POST', '/v2/search', { ...options, query }, LONG_TIMEOUT_MS);
   }
 
   startExtract(urls: string[], options: ExtractOptions = {}): Promise<ExtractStartResponse> {

@@ -123,6 +123,8 @@ export function normalizeBatchRequest(input: unknown): NormalizedBatch {
 
   const scrapeOptions = Object.fromEntries(Object.entries(request).filter(([k]) => !BATCH_OWN_KEYS.includes(k)));
   const warnings = [...normalizeScrapeRequest({ ...scrapeOptions, url: valid[0] }).warnings];
+  const repeated = request.urls.length - invalid.length - valid.length;
+  if (repeated > 0) warnings.push(`${repeated} repeated URL(s) were left out; each address is read once.`);
   if (request.zeroDataRetention) warnings.push('`zeroDataRetention` is not supported; results are stored.');
   return { request, urls: valid, invalidURLs: request.ignoreInvalidURLs ? invalid : undefined, scrapeOptions, warnings };
 }

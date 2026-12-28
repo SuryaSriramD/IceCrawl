@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { IceCrawlError } from '@icecrawl/core';
+import { clearStuckJobs, recordLostPage } from '../src/jobs/processor';
 import { createBatch, createCrawl, drain, makeJobDeps, pageHtml } from './jobs-helpers';
 
 const E = 'https://example.com';
@@ -368,5 +369,41 @@ describe('quarantine in crawls', () => {
     expect(await store.listJobErrors(id)).toEqual([expect.objectContaining({ url: `${E}/evil`, code: 'INJECTION_SUSPECTED' })]);
     const { items } = await store.listJobPages(id, 0, 1_000_000);
     expect(items).toHaveLength(1);
+  });
+});
+
+describe('lost work', () => {
+  const urls = pages(['/a', '/b', '/c']);
+  const site = { [urls[0]]: { html: pageHtml('A') } };
+  const later = Date.now() + 120_000;
+
+  it('finishes a batch whose queue was lost, with every unread link recorded as failed', async () => {
+    const { deps, store, queues } = makeJobDeps({ site });
+    const id = await createBatch(store, urls);
+    await queues.addPages([{ jobId: id, url: urls[0], depth: 0, external: false }]);
+    await drain(deps, queues);
+    expect(await clearStuckJobs(deps)).toBe(0); // too young to judge
+    expect(await clearStuckJobs(deps, later)).toBe(1);
+    expect(await store.getJob(id)).toMatchObject({ status: 'completed', completed: 1, failed: 2 });
+    expect((await store.listJobErrors(id)).map((e) => e.url).sort()).toEqual(urls.slice(1));
+    expect(await clearStuckJobs(deps, later)).toBe(0);
+  });
+
+  it('leaves a batch that still has work queued', async () => {
+    const { deps, store, queues } = makeJobDeps({ site });
+    const id = await createBatch(store, urls);
+    await queues.addPages(urls.map((url) => ({ jobId: id, url, depth: 0, external: false })));
+    expect(await clearStuckJobs(deps, later)).toBe(0);
+    expect((await store.getJob(id))?.status).toBe('scraping');
+  });
+
+  it('counts a page once when the queue delivers it twice or gives up on it', async () => {
+    const { deps, store, queues } = makeJobDeps({ site });
+    const id = await createBatch(store, urls);
+    await queues.addPages([urls[0], urls[0]].map((url) => ({ jobId: id, url, depth: 0, external: false })));
+    await drain(deps, queues);
+    expect(await store.getJob(id)).toMatchObject({ status: 'scraping', completed: 1 });
+    for (const url of urls.slice(1)) await recordLostPage(deps, { kind: 'page', jobId: id, url, depth: 0, external: false }, 'stalled');
+    expect(await store.getJob(id)).toMatchObject({ status: 'completed', completed: 1, failed: 2 });
   });
 });

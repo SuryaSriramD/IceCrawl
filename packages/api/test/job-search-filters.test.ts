@@ -12,7 +12,7 @@ describe('job search filters', () => {
   it('keeps quoted phrases together', () => {
     expect(queryTerms('"machine learning" engineer')).toEqual(['machine learning', 'engineer']);
   });
-  it('reads the smallest years of experience', () => {
+  it('reads the years of experience asked, taking a lower "or" alternative', () => {
     expect(minYears('3-5 years of experience, or 2+ years in Go')).toBe(2);
     expect(minYears('freshers welcome')).toBeUndefined();
   });

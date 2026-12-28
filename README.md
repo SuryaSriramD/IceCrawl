@@ -117,7 +117,7 @@ tool_timeout_sec = 300
 
 One shared server: run `ICECRAWL_MCP_TOKEN=secret node packages/mcp/bin/icecrawl-mcp.mjs --http --port 3003`, then `claude mcp add --transport http icecrawl http://127.0.0.1:3003/mcp --header "Authorization: Bearer secret"`. The HTTP server binds to loopback, checks the `Host` header, and refuses to listen on other addresses without `ICECRAWL_MCP_TOKEN`.
 
-Tools: `icecrawl_scrape`, `icecrawl_map`, `icecrawl_crawl`, `icecrawl_check_crawl_status`, `icecrawl_cancel_crawl`, `icecrawl_batch_scrape`, `icecrawl_check_batch_status`, `icecrawl_search`, `icecrawl_extract`, `icecrawl_check_extract_status`, `icecrawl_search_index`, `icecrawl_jobs`, `icecrawl_search_jobs`, `icecrawl_agent`, `icecrawl_check_agent_status`, `icecrawl_list_interact_sessions`, `icecrawl_verify_receipt`. Set `ICECRAWL_MCP_TOOL_PREFIX=firecrawl_` to expose Firecrawl's tool names (`firecrawl_scrape`, `firecrawl_check_crawl_status`, ...) so existing prompts and skills keep working. `FIRECRAWL_API_URL` / `FIRECRAWL_API_KEY` are accepted as fallbacks.
+Tools: `icecrawl_scrape`, `icecrawl_map`, `icecrawl_crawl`, `icecrawl_check_crawl_status`, `icecrawl_cancel_crawl`, `icecrawl_batch_scrape`, `icecrawl_check_batch_status`, `icecrawl_search`, `icecrawl_extract`, `icecrawl_check_extract_status`, `icecrawl_search_index`, `icecrawl_jobs`, `icecrawl_search_jobs`, `icecrawl_list_actors`, `icecrawl_run_actor`, `icecrawl_check_actor_run`, `icecrawl_abort_actor_run`, `icecrawl_agent`, `icecrawl_check_agent_status`, `icecrawl_list_interact_sessions`, `icecrawl_verify_receipt`. Set `ICECRAWL_MCP_TOOL_PREFIX=firecrawl_` to expose Firecrawl's tool names (`firecrawl_scrape`, `firecrawl_check_crawl_status`, ...) so existing prompts and skills keep working. `FIRECRAWL_API_URL` / `FIRECRAWL_API_KEY` are accepted as fallbacks.
 
 What makes the results safe for agents:
 
@@ -137,6 +137,7 @@ What makes the results safe for agents:
 | Search the web, optionally scraping the results | `POST /v2/search` | [Guides](#-guides) |
 | Extract structured data with your own model, with a grounding check | `POST /v2/extract` | [Guides](#-guides) |
 | Research agent with a step trace | `POST /v2/agent` | [docs/agent.md](docs/agent.md) |
+| Actors: ready-made scrapers with their own dataset (business leads, Google Maps, YouTube, shops, app stores and more); JSON and CSV export | `POST /v2/actors/{name}/runs` | [docs/actors.md](docs/actors.md) |
 | Scriptable browser sessions | `/v2/interact` | [docs/interact.md](docs/interact.md) |
 | Watch pages for changes, with diffs | `/v2/monitor` | [docs/monitor.md](docs/monitor.md) |
 | Open jobs of a company careers page or job board, as records | `POST /v2/jobs` | [docs/jobs.md](docs/jobs.md) |
@@ -206,7 +207,7 @@ curl -s http://localhost:3002/v2/crawl -H "Authorization: Bearer $KEY" -H "Conte
 
 # poll it (pages arrive as they finish; follow "next" for more than ~10 MB)
 curl -s http://localhost:3002/v2/crawl/$ID -H "Authorization: Bearer $KEY"
-curl -s http://localhost:3002/v2/crawl/$ID/errors -H "Authorization: Bearer $KEY"   # failed pages and robots.txt blocks
+curl -s http://localhost:3002/v2/crawl/$ID/errors -H "Authorization: Bearer $KEY"   # failed pages and robots.txt blocks; for a batch, every link that is not a page
 curl -s -X DELETE http://localhost:3002/v2/crawl/$ID -H "Authorization: Bearer $KEY"  # cancel
 ```
 
@@ -272,11 +273,12 @@ The browser engine routes all traffic through an internal proxy that blocks priv
 
 </details>
 
-Short pages for the rest: [parse and proxies](docs/stealth.md) · [interact](docs/interact.md) · [agent](docs/agent.md) · [monitors](docs/monitor.md) · [index](docs/index.md) · [dashboard](docs/dashboard.md).
+Short pages for the rest: [parse and proxies](docs/stealth.md) · [interact](docs/interact.md) · [agent](docs/agent.md) · [actors](docs/actors.md) · [monitors](docs/monitor.md) · [index](docs/index.md) · [dashboard](docs/dashboard.md).
 
 ## ⚙️ Operations
 
 - **Health:** `GET /health` says the process is up; `GET /ready` checks that Postgres and Redis answer (503 with the failing dependency otherwise, no API key needed). The compose file uses `/ready` as the API container's healthcheck.
+- **Watchdog (Windows):** `scripts\watchdog.ps1 -Install` checks ports 3002 and 3003 from the PC every five minutes and restarts the API and worker containers or the MCP task when they stop answering. The container healthcheck cannot see a dead port on the Windows side.
 - **Rate limiting:** `ICECRAWL_RATE_LIMIT_PER_MINUTE=N` (default 0, off) limits the requests that start work (POST) per API key, counted in Redis so every API process shares the limit. Over the limit the answer is `429 RATE_LIMITED` with `Retry-After` and `X-RateLimit-*` headers. Reading and polling are never limited.
 - **Lost jobs:** a job that is still running `ICECRAWL_JOB_MAX_RUNTIME_HOURS` (default 6) after it started is marked failed, because its worker is presumed gone; the same sweep (every five minutes) deletes expired jobs. Raise the limit for very large crawls.
 - **Logs:** JSON request logs on stdout, level from `ICECRAWL_LOG_LEVEL` (`fatal`, `error`, `warn`, `info` default, `debug`, `trace`, `silent`). The Authorization header is redacted.
@@ -317,6 +319,7 @@ pnpm release:check                           # type check, all tests, build, pac
 | [docs/stealth.md](docs/stealth.md) | File parsing, proxy pools, `proxy: auto` |
 | [docs/interact.md](docs/interact.md) | Browser sessions and code execution |
 | [docs/agent.md](docs/agent.md) | The research agent |
+| [docs/actors.md](docs/actors.md) | Actors, runs and datasets; what each actor collects |
 | [docs/monitor.md](docs/monitor.md) | Change monitors |
 | [docs/index.md](docs/index.md) | Index search and data providers |
 | [docs/RELEASING.md](docs/RELEASING.md) | Publishing the packages |

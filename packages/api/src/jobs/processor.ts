@@ -1,3 +1,4 @@
+import type { DataLookup } from '../actors/lookup';
 import { crawlRequestSchema, IceCrawlError, normalizeScrapeRequest, type CrawlRequest } from '@icecrawl/core';
 import {
   ALLOW_ALL,
@@ -18,6 +19,7 @@ import { scrapeAndPersist, type ExtractionDeps } from '../scrape-service';
 import type { JobRecord, SnapshotStore, Store } from '../store/types';
 import { processMonitorCheck, type MonitorRunDeps } from '../monitor/runner';
 import type { MonitorStore } from '../monitor/types';
+import { processActorJob } from '../actors/runner';
 import { processAgentJob } from './agent';
 import { processExtractJob } from './extract';
 import { sendWebhook } from './webhooks';
@@ -37,6 +39,8 @@ export interface JobDeps {
   robotsCache?: Map<string, { rules: RobotsRules; at: number }>;
   extraction?: ExtractionDeps;
   search?: SearchProvider | null;
+  /** Paid data lookups for actors; absent without a key. */
+  lookup?: DataLookup | null;
   extractMaxPages?: number;
   monitors?: MonitorStore;
   monitorMaxPages?: number;
@@ -66,6 +70,10 @@ export async function processScrapeJob(
     await processAgentJob(deps, job);
     return {};
   }
+  if (data.kind === 'actor') {
+    await processActorJob(deps, job);
+    return {};
+  }
   if (data.kind === 'extract') {
     await processExtractJob(deps, job);
     return {};
@@ -86,7 +94,7 @@ const scopeOf = (crawl: CrawlRequest) =>
 
 const ignoresRobots = (deps: JobDeps, crawl: CrawlRequest) => crawl.ignoreRobotsTxt && deps.allowIgnoreRobots;
 
-async function robotsFor(deps: JobDeps, origin: string, userAgent: string): Promise<RobotsRules> {
+export async function robotsFor(deps: JobDeps, origin: string, userAgent: string): Promise<RobotsRules> {
   const cache = (deps.robotsCache ??= new Map());
   const key = `${origin}|${userAgent}`;
   const hit = cache.get(key);
@@ -113,6 +121,7 @@ async function finishJob(deps: JobDeps, jobId: string, failureMessage?: string):
 async function completePage(
   deps: JobDeps,
   job: JobRecord,
+  url: string,
   outcome: 'completed' | 'failed',
   info: { page?: unknown; error?: string },
 ): Promise<void> {
@@ -120,10 +129,46 @@ async function completePage(
     success: outcome === 'completed',
     error: info.error,
   });
-  const counters = await deps.store.recordPageResult(job.id, outcome);
+  const counters = await deps.store.recordPageResult(job.id, url, outcome);
   if (counters.status === 'scraping' && counters.completed + counters.failed >= counters.total) {
     await finishJob(deps, job.id, info.error);
   }
+}
+
+/** Records a page the queue gave up on as failed, so its job can still finish. */
+export async function recordLostPage(deps: JobDeps, data: ScrapeJobData, reason: string): Promise<void> {
+  if (data.kind !== 'page') return;
+  const job = await deps.store.getJob(data.jobId);
+  if (!job || job.status !== 'scraping') return;
+  const error = `The page could not be processed: ${reason}`;
+  await deps.store.addJobError(job.id, { url: data.url, error, code: 'INTERNAL', kind: 'error' });
+  await completePage(deps, job, data.url, 'failed', { error });
+}
+
+/**
+ * Finishes batches and crawls that are still marked running but have nothing left in the queue (it was lost with a crash).
+ * Every link of a batch without a result is recorded as failed. Run it when a worker starts; returns how many were finished.
+ */
+export async function clearStuckJobs(deps: JobDeps, now = Date.now()): Promise<number> {
+  // queue first: a job that has nothing queued at this point can only be finished or stuck when it is read below
+  const queued = await deps.queues.pendingJobIds();
+  let cleared = 0;
+  for (const job of await deps.store.listRunningJobs()) {
+    // a job this young may not have reached the queue yet
+    if ((job.type !== 'batch' && job.type !== 'crawl') || queued.has(job.id) || now - Date.parse(job.createdAt) < 60_000) continue;
+    const error = 'The server restarted before this link was read.';
+    if (job.type === 'batch') {
+      const done = new Set(await deps.store.listJobPageUrls(job.id));
+      const failed = new Set((await deps.store.listJobErrors(job.id)).map((e) => e.url));
+      for (const url of (job.request as unknown as StoredBatch).urls) {
+        if (!done.has(url) && !failed.has(url)) await deps.store.addJobError(job.id, { url, error, code: 'INTERNAL', kind: 'error' });
+        await deps.store.recordPageResult(job.id, url, done.has(url) ? 'completed' : 'failed');
+      }
+    }
+    await finishJob(deps, job.id, error);
+    cleared++;
+  }
+  return cleared;
 }
 
 async function discover(deps: JobDeps, job: JobRecord): Promise<{ delayMs?: number }> {
@@ -189,7 +234,7 @@ async function page(
     robots = await robotsFor(deps, new URL(data.url).origin, crawl.robotsUserAgent ?? DEFAULT_UA);
     if (!robots.allowed(data.url)) {
       await deps.store.addJobError(job.id, { url: data.url, error: 'Blocked by robots.txt', code: 'ROBOTS_DISALLOWED', kind: 'robots' });
-      await completePage(deps, job, 'failed', { error: 'Blocked by robots.txt' });
+      await completePage(deps, job, data.url, 'failed', { error: 'Blocked by robots.txt' });
       return {};
     }
   }
@@ -211,7 +256,7 @@ async function page(
       const e = err instanceof IceCrawlError ? err : new IceCrawlError('TARGET_ERROR', err instanceof Error ? err.message : String(err));
       if (RETRYABLE.has(e.code) && ctx.attemptsMade + 1 < ctx.maxAttempts) throw e;
       await deps.store.addJobError(job.id, { url: data.url, error: e.message, code: e.code, kind: 'error' });
-      await completePage(deps, job, 'failed', { error: `${e.code}: ${e.message}` });
+      await completePage(deps, job, data.url, 'failed', { error: `${e.code}: ${e.message}` });
       return {};
     }
 
@@ -219,12 +264,12 @@ async function page(
     if (payload.success !== true) {
       const message = String(payload.error ?? 'Scrape failed');
       await deps.store.addJobError(job.id, { url: data.url, error: message, code: String(payload.code ?? ''), kind: 'error' });
-      await completePage(deps, job, 'failed', { error: message });
+      await completePage(deps, job, data.url, 'failed', { error: message });
       return {};
     }
 
     if (crawl && !data.external && crawl.sitemap !== 'only') await discoverLinks(deps, job, crawl, data, run.links);
-    await completePage(deps, job, 'completed', { page: payload.data });
+    await completePage(deps, job, data.url, 'completed', { page: payload.data });
     return {};
   } finally {
     await slot.release();

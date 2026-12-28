@@ -17,7 +17,7 @@ export interface JobsDeps {
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const PATHS: Record<JobType, string> = { crawl: 'crawl', batch: 'batch/scrape', extract: 'extract', agent: 'agent' };
+const PATHS: Record<JobType, string> = { crawl: 'crawl', batch: 'batch/scrape', extract: 'extract', agent: 'agent', actor: 'actor-runs' };
 
 export function registerJobRoutes(v2: FastifyInstance, deps: { store: Store; useAuth: boolean; jobs?: JobsDeps }): void {
   const need = (): JobsDeps => {
@@ -61,8 +61,19 @@ export function registerJobRoutes(v2: FastifyInstance, deps: { store: Store; use
 
   async function errorsBody(job: JobRecord) {
     const all = await deps.store.listJobErrors(job.id);
+    const extra: Array<{ id: string; timestamp: string; url: string; error: string }> = [];
+    if (job.type === 'batch') {
+      // every link of a batch ends up as a page or as an error, whatever happened to it
+      const { urls, invalidURLs = [] } = job.request as unknown as { urls: string[]; invalidURLs?: string[] };
+      const add = (url: string, error: string) => extra.push({ id: `${job.id}:${extra.length}`, timestamp: job.completedAt ?? job.createdAt, url, error });
+      for (const url of invalidURLs) add(url, 'Not a valid http(s) URL');
+      if (job.status !== 'scraping') {
+        const seen = new Set([...(await deps.store.listJobPageUrls(job.id)), ...all.map((e) => e.url)]);
+        for (const url of urls) if (!seen.has(url)) add(url, job.status === 'cancelled' ? 'The batch was cancelled before this link was read.' : 'The batch ended before this link was read.');
+      }
+    }
     return {
-      errors: all.filter((e) => e.kind === 'error').map((e) => ({ id: e.id, timestamp: e.timestamp, url: e.url, error: e.error })),
+      errors: [...all.filter((e) => e.kind === 'error').map((e) => ({ id: e.id, timestamp: e.timestamp, url: e.url, error: e.error })), ...extra],
       robotsBlocked: all.filter((e) => e.kind === 'robots').map((e) => e.url),
     };
   }
@@ -143,7 +154,7 @@ export function registerJobRoutes(v2: FastifyInstance, deps: { store: Store; use
       id,
       type: 'batch',
       apiKeyId: req.apiKeyId,
-      request: { urls: n.urls, maxConcurrency: n.request.maxConcurrency, scrapeOptions: n.scrapeOptions },
+      request: { urls: n.urls, invalidURLs: n.invalidURLs, maxConcurrency: n.request.maxConcurrency, scrapeOptions: n.scrapeOptions },
       webhook: n.request.webhook ?? null,
       limit: n.urls.length,
       expiresAt: new Date(Date.now() + j.ttlHours * 3_600_000),

@@ -7,6 +7,7 @@ import type postgres from 'postgres';
 import type { AppConfig } from './config';
 import { loadProvidersFile, type DataProvider } from './index-search/providers';
 import type { MonitorStore } from './monitor/types';
+import { makeFirecrawlLookup } from './actors/lookup';
 import { makeFetcher } from './jobs/fetcher';
 import type { JobDeps } from './jobs/processor';
 import type { DeliveryDeps } from './jobs/webhooks';
@@ -89,6 +90,7 @@ export async function createRuntime(config: AppConfig): Promise<Runtime> {
     allowIgnoreRobots: config.allowIgnoreRobots,
     extraction,
     search,
+    lookup: config.firecrawlApiKey ? makeFirecrawlLookup(config.firecrawlApiKey) : null,
     extractMaxPages: config.extractMaxPages,
     monitors,
     monitorMaxPages: config.monitorMaxPages,

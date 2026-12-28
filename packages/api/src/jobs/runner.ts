@@ -1,5 +1,5 @@
 import { startWorkers, type BullQueues } from '@icecrawl/queue';
-import { processScrapeJob, type JobDeps } from './processor';
+import { processScrapeJob, recordLostPage, type JobDeps } from './processor';
 import { deliverWebhook, type DeliveryDeps } from './webhooks';
 
 export function startJobWorkers(
@@ -13,6 +13,7 @@ export function startJobWorkers(
     {
       scrape: (data, ctx) => processScrapeJob(deps, data, ctx),
       webhook: (data) => deliverWebhook(delivery, data),
+      lost: (data, reason) => recordLostPage(deps, data, reason),
     },
     { concurrency: o.concurrency },
   );

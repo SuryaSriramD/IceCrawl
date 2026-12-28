@@ -6,7 +6,10 @@ x-icecrawl-env: &icecrawl-env
   ICECRAWL_SIGNING_KEY_FILE: /data/signing/signing-key.pem
   ICECRAWL_WEBHOOK_SECRET_FILE: /data/signing/webhook-secret
   ICECRAWL_BROWSER_NO_SANDBOX: "true"
+  # as many pages as the worker reads at once; in the API it leaves room for single scrapes beside a job search
+  ICECRAWL_BROWSER_CONCURRENCY: ${ICECRAWL_BROWSER_CONCURRENCY:-8}
   ICECRAWL_SEARXNG_URL: ${ICECRAWL_SEARXNG_URL:-}
+  ICECRAWL_FIRECRAWL_API_KEY: ${ICECRAWL_FIRECRAWL_API_KEY:-}
   ICECRAWL_LLM_PROVIDER: ${ICECRAWL_LLM_PROVIDER:-}
   ICECRAWL_LLM_MODEL: ${ICECRAWL_LLM_MODEL:-}
   ICECRAWL_LLM_API_KEY: ${ICECRAWL_LLM_API_KEY:-}

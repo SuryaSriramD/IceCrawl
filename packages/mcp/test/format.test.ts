@@ -221,6 +221,13 @@ describe('job formatting', () => {
     expect(t.length).toBeLessThan(4000);
   });
 
+  it('gives each batch page enough room to read and pages the rest', () => {
+    const data = Array.from({ length: 30 }, (_, i) => ({ ...page(i), markdown: 'word '.repeat(4000) }));
+    const t = text(formatJobStatus('batch', 'b', status({ data }), { maxChars: 30000, skip: 0, statusTool: 't' }));
+    expect(t).toContain('showing 6000 of 20000 characters');
+    expect(t).toContain('skip=4');
+  });
+
   it('marks pages with injection findings', () => {
     const t = text(formatJobStatus('crawl', 'job-1', status({ data: [page(1, flagged)] }), { maxChars: 20000, skip: 0, statusTool: 't' }));
     expect(t).toContain('prompt-injection findings');
@@ -233,6 +240,14 @@ describe('job formatting', () => {
     const failed = text(formatJobStatus('crawl', 'j', status({ status: 'failed', data: [], completed: 0 }), { maxChars: 1000, skip: 0, statusTool: 't' }));
     expect(failed).toContain('status failed');
     expect(failed).toContain('errors');
+  });
+
+  it('names every failed link even without pages, and the requested address of a redirected page', () => {
+    const failures = [{ url: 'https://e.com/gone', error: 'HTTP 404' }];
+    const none = text(formatJobStatus('batch', 'b', status({ status: 'completed', data: [], completed: 0 }), { maxChars: 1000, skip: 0, statusTool: 't', failures }));
+    expect(none).toContain('Failed: https://e.com/gone — HTTP 404');
+    const some = text(formatJobStatus('batch', 'b', status({ data: [doc()] }), { maxChars: 1000, skip: 0, statusTool: 't' }));
+    expect(some).toContain('https://e.com/final (requested https://e.com/a)');
   });
 });
 

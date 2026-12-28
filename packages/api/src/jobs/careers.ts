@@ -72,7 +72,8 @@ async function greenhouse(slug: string, get: JsonFetcher): Promise<JobPosting[]>
     location: str(rec(j.location).name),
     department: str(rec(arr(j.departments)[0]).name),
     // custom fields the company set, e.g. "Employment Type: Full-time"
-    employmentType: str(arr(j.metadata).find((m) => /employment|job type|commitment|contract/i.test(String(m.name)))?.value),
+    // the value is a string, or a list for multi-select fields
+    employmentType: str([arr(j.metadata).find((m) => /employment|job type|commitment|contract/i.test(String(m.name)))?.value].flat().filter((v) => typeof v === 'string').join(', ')),
     postedAt: iso(j.first_published ?? j.updated_at),
     // Greenhouse sends the description as escaped HTML: unescape once, then strip the tags
     description: typeof j.content === 'string' ? clip(htmlToText(htmlToText(j.content))) : undefined,
@@ -94,7 +95,8 @@ async function lever(slug: string, get: JsonFetcher): Promise<JobPosting[]> {
       employmentType: str(c.commitment),
       department: str(c.department) ?? str(c.team),
       postedAt: iso(j.createdAt),
-      description: clip(str(j.descriptionPlain)),
+      // the requirements bullets are kept apart from the description
+      description: clip([str(j.descriptionPlain), ...arr(j.lists).map((l) => `${str(l.text) ?? ''}\n${htmlToText(str(l.content) ?? '')}`), str(j.additionalPlain)].filter(Boolean).join('\n')) || undefined,
       url: str(j.hostedUrl),
       applyUrl: str(j.applyUrl),
       source: 'lever' as const,
@@ -198,11 +200,40 @@ async function workday(id: string, get: JsonFetcher, limit: number): Promise<Job
   return out;
 }
 
-/** The smallest "N years" / "N+ years" / "N-M years" a description asks for, else undefined. */
+const YEAR_WORDS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+const YEARS = new RegExp(`\\b(\\d{1,2}|${YEAR_WORDS.join('|')})\\s*(\\+)?\\s*(?:(?:-|–|—|to)\\s*\\d{1,2}\\s*\\+?\\s*)?(?:years?|yrs?)\\b`, 'gi');
+/** Text about the company's own age or record, not what it asks of you. */
+const BLURB = /\b(we have|we['’]ve|our (team|founders?|company|leaders?)|founded|for (over|more than)|over the (past|last)|in business)\b/i;
+
+/** The years of experience a description asks for: its first statement of them (later ones are usually per skill or "preferred"), or a lower "or N years" alternative in the same sentence. */
 export function minYears(description?: string): number | undefined {
-  const found = [...(description ?? '').matchAll(/\b(\d{1,2})\s*(?:\+|-\s*\d{1,2}|to\s*\d{1,2})?\s*(?:years?|yrs?)\b/gi)].map((m) => Number(m[1]));
-  return found.length ? Math.min(...found) : undefined;
+  const text = description ?? '';
+  let asked: number | undefined;
+  let end = 0;
+  for (const m of text.matchAll(YEARS)) {
+    const before = text.slice(Math.max(0, m.index - 60), m.index).split(/[.!?\n]\s/).pop()!;
+    const after = text.slice(m.index + m[0].length, m.index + m[0].length + 60).split(/[.!?\n]/)[0];
+    if (BLURB.test(before) || /^\s*(ago|old)\b/i.test(after)) continue;
+    if (!m[2] && !/experience|\bexp\b/i.test(`${before} ${after}`) && !/^['’]?\s*(of|in|working)\b/i.test(after)) continue;
+    const word = YEAR_WORDS.indexOf(m[1].toLowerCase());
+    const years = word >= 0 ? word + 1 : Number(m[1]);
+    if (asked === undefined) asked = years;
+    else {
+      const gap = text.slice(end, m.index);
+      if (/[.!?\n]/.test(gap) || !/\bor\b/i.test(gap)) break;
+      asked = Math.min(asked, years);
+    }
+    end = m.index + m[0].length;
+  }
+  return asked;
 }
+
+/** Fills the job type and years asked that a source leaves out but the title or description states. */
+export const withDerived = (j: JobPosting): JobPosting => ({
+  ...j,
+  employmentType: j.employmentType ?? (/\bintern(ship)?\b/i.test(j.title) ? 'Intern' : undefined),
+  minYears: j.minYears ?? minYears(j.description),
+});
 
 /** Every open job of a supported board, in one shape. `limit` caps what is returned. */
 export async function listBoardJobs(board: AtsBoard, get: JsonFetcher, limit = 200): Promise<JobPosting[]> {
@@ -222,7 +253,7 @@ export async function listBoardJobs(board: AtsBoard, get: JsonFetcher, limit = 2
         return workday(board.id, get, limit);
     }
   })();
-  return jobs.filter((j) => j.title).slice(0, limit).map((j) => ({ ...j, minYears: j.minYears ?? minYears(j.description) }));
+  return jobs.filter((j) => j.title).slice(0, limit).map(withDerived);
 }
 
 /** Reads a public JSON API over HTTPS. Hosts come only from `detectBoard`, never from request input, so there is nothing to point at a private network. */
@@ -230,7 +261,7 @@ export function makeJsonFetcher(o: { timeoutMs?: number; maxBytes?: number } = {
   const maxBytes = o.maxBytes ?? 20 * 1024 * 1024;
   return async (url, body) => {
     let res!: Response;
-    // a rate-limited call (Workday does this) waits as long as the server asks, up to 10 s, and tries again up to 4 times
+    // a rate-limited call waits as long as the server asks, up to 10 s, and tries again up to 4 times
     for (let attempt = 0; attempt < 5; attempt++) {
       res = await fetch(url, {
         method: body === undefined ? 'GET' : 'POST',
@@ -238,6 +269,8 @@ export function makeJsonFetcher(o: { timeoutMs?: number; maxBytes?: number } = {
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         signal: AbortSignal.timeout(o.timeoutMs ?? 20_000),
       });
+      // a bot check is not a rate limit: waiting does not clear it, and IceCrawl does not try to get past it
+      if (res.headers.get('cf-mitigated') === 'challenge') throw new Error("blocked by the site's bot protection (Cloudflare challenge)");
       if (res.status !== 429 || attempt === 4) break;
       const wait = Number(res.headers.get('retry-after'));
       await new Promise((r) => setTimeout(r, Math.min(10_000, Number.isFinite(wait) && wait > 0 ? wait * 1000 : 1000 * 2 ** attempt)));

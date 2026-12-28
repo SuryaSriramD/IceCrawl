@@ -4,12 +4,15 @@ import { sha256Hex } from '@icecrawl/trust';
 import { snapshotKey, type ActivityRow, type IndexHit, type ApiKeyListing, type ApiKeyRow, type JobError, type JobRecord, type JobStatus, type JobType, type NewJob, type ScrapeRecord, type SnapshotMeta, type SnapshotStore, type Store, type Usage } from './types';
 
 export class MemoryStore implements Store {
+  private actorItems = new Map<string, Map<string, Record<string, unknown>>>();
   private keys = new Map<string, { id: string; name: string; revoked: boolean; createdAt: string }>();
   private scrapes = new Map<string, ScrapeRecord>();
   private receipts = new Map<string, { receipt: Receipt; signature: ReceiptSignature | null }>();
   private publicKeys: PublicKeyEntry[] = [];
   private jobs = new Map<string, JobRecord>();
   private jobErrors = new Map<string, JobError[]>();
+
+  private pageResults = new Set<string>();
 
   async findApiKeyByHash(hash: string): Promise<ApiKeyRow | null> {
     const k = this.keys.get(hash);
@@ -84,9 +87,12 @@ export class MemoryStore implements Store {
     j.total += granted;
     return granted;
   }
-  async recordPageResult(jobId: string, outcome: 'completed' | 'failed') {
+  async recordPageResult(jobId: string, url: string, outcome: 'completed' | 'failed') {
     const j = this.jobs.get(jobId);
     if (!j) throw new Error(`unknown job ${jobId}`);
+    const key = `${jobId} ${url}`;
+    if (this.pageResults.has(key)) return { total: j.total, completed: j.completed, failed: j.failed, status: j.status as JobStatus };
+    this.pageResults.add(key);
     if (outcome === 'completed') j.completed++;
     else j.failed++;
     return { total: j.total, completed: j.completed, failed: j.failed, status: j.status as JobStatus };
@@ -134,6 +140,24 @@ export class MemoryStore implements Store {
     const next = skip + items.length;
     return { items, nextSkip: next < accepted.length ? next : null };
   }
+  async addActorItem(jobId: string, key: string, item: Record<string, unknown>): Promise<boolean> {
+    const j = this.jobs.get(jobId);
+    const items = this.actorItems.get(jobId) ?? new Map<string, Record<string, unknown>>();
+    if (!j || j.status !== 'scraping' || j.total >= j.limit || items.has(key)) return false;
+    this.actorItems.set(jobId, items.set(key, structuredClone(item)));
+    j.total++;
+    j.completed++;
+    return true;
+  }
+  async listActorItems(jobId: string, offset: number, limit: number): Promise<Record<string, unknown>[]> {
+    return structuredClone([...(this.actorItems.get(jobId)?.values() ?? [])].slice(offset, offset + limit));
+  }
+  async listJobPageUrls(jobId: string): Promise<string[]> {
+    return [...this.scrapes.values()].filter((s) => s.jobId === jobId && (s.response as { success?: boolean }).success === true).map((s) => s.url);
+  }
+  async listRunningJobs(): Promise<JobRecord[]> {
+    return structuredClone([...this.jobs.values()].filter((j) => j.status === 'scraping'));
+  }
   async listActiveJobs(apiKeyId: string | null): Promise<JobRecord[]> {
     return [...this.jobs.values()]
       .filter((j) => j.status === 'scraping' && j.apiKeyId === apiKeyId)
@@ -159,6 +183,7 @@ export class MemoryStore implements Store {
       }
       this.jobs.delete(id);
       this.jobErrors.delete(id);
+      this.actorItems.delete(id);
       n++;
     }
     return n;

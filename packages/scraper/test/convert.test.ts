@@ -102,8 +102,8 @@ describe('convertHtml: the page heading under onlyMainContent', () => {
     expect(c.cleanHtml).not.toContain('<b>');
   });
 
-  it('is version 4 of the converter, so receipts made before this change report their replay as skipped', () => {
-    expect(CONVERTER).toEqual({ name: 'icecrawl-convert', version: '4' });
+  it('is version 5 of the converter, so receipts made before this change report their replay as skipped', () => {
+    expect(CONVERTER).toEqual({ name: 'icecrawl-convert', version: '5' });
   });
 });
 
@@ -153,5 +153,23 @@ describe('convertHtml: main content keeps what is content', () => {
 
   it('drops hidden elements', () => {
     expect(md(`<h1>The Page</h1>${filler}<div hidden>secret hidden text</div>`)).not.toContain('secret hidden text');
+  });
+});
+
+describe('top-of-page banners', () => {
+  const body = (top: string) => `<html><body><div id="content">${top}<h1>Engineer</h1>${'<p>This job has a real description with real words. </p>'.repeat(12)}</div></body></html>`;
+  const promo = '<div class="strip"><a href="https://shop.example/x?utm_source=site"><img src="/static/images/campaigns/a.png" alt="Win big"></a><span>Register now</span></div>';
+
+  it('drops a promo strip above the heading only with onlyMainContent', () => {
+    const c = convertHtml(body(`${promo}<div>Applications are closed</div>`), opts);
+    expect(c.markdown).not.toMatch(/Win big|Register now/);
+    expect(c.markdown).toContain('Applications are closed');
+    expect(c.markdown).toContain('# Engineer');
+    expect(convertHtml(body(promo), { ...opts, onlyMainContent: false }).markdown).toContain('Win big');
+  });
+
+  it('keeps job links tagged with utm_source, and a strip that holds the job status', () => {
+    expect(convertHtml(body('<div><a href="https://ats.example/job/42?utm_source=CareerPage">Data Analyst</a></div>'), opts).markdown).toContain('Data Analyst');
+    expect(convertHtml(body('<div class="announcement">This job is no longer available</div>'), opts).markdown).toContain('no longer available');
   });
 });

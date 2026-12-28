@@ -227,3 +227,21 @@ describe('search and extract', () => {
     expect(await new IceCrawl({ apiUrl: 'http://api.test', fetch: fn }).getExtractStatus('x4')).toMatchObject({ status: 'failed', code: 'LLM_ERROR' });
   });
 });
+
+describe('time limits', () => {
+  it('gives up early on calls that should be quick, and not on ones that wait for a model', async () => {
+    const limits: number[] = [];
+    const original = AbortSignal.timeout;
+    AbortSignal.timeout = (ms) => (limits.push(ms), original.call(AbortSignal, ms));
+    try {
+      const c = new IceCrawl({ fetch: fakeFetch(() => ({ json: { data: {} } })).fn });
+      await c.startBatchScrape(['https://e.com/a']);
+      await c.scrape('https://e.com/a', { timeout: 5000 });
+      await c.scrape('https://e.com/a', { formats: ['summary'] });
+      await c.searchJobs(['greenhouse:acme']);
+    } finally {
+      AbortSignal.timeout = original;
+    }
+    expect(limits).toEqual([30_000, 20_000, 330_000, 200_000]);
+  });
+});

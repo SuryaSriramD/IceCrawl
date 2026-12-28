@@ -26,7 +26,11 @@ curl -s localhost:3002/v2/jobs/search -H "authorization: Bearer $ICECRAWL_API_KE
 
 - `boards`: careers or job-board URLs, or names: `greenhouse:acme`, `lever:acme`, `ashby:acme`, `smartrecruiters:Acme`, `recruitee:acme`, `workday:tenant/wd5/Site`.
 - Filters: `query` (every word must appear in the title, company or description), `location` (text the location contains), `remote` (true for remote jobs only), `limit` (default 50).
-- The answer has `boardsRead`, `scanned` (jobs looked at), `total`, `jobs` and `errors` (boards that could not be read, with the reason). Each board is read up to 200 jobs, four boards at a time.
+- The answer has `boardsRead`, `scanned` (jobs looked at), `total`, `jobs` and `errors` (boards that could not be read, with the reason). Each board is read up to 1000 jobs, four boards at a time.
+- Read on with `offset` set to `nextOffset` and the same boards and filters. The list of the first call (offset 0) is kept for 30 minutes, so later pages stay stable; when it is gone, for example after a restart, the boards are read again and a `warning` says so.
+- A company name ("Acme") also works in place of a board: it is looked up on Greenhouse, Lever, Ashby, SmartRecruiters and Recruitee, and the answer says which board was read, because two companies can have the same name. Workday boards need the full address.
+- `maxYears` uses the description's first statement of the experience asked (or a lower "or N years" alternative beside it). Jobs that state none (including all SmartRecruiters and Workday lists, which have no description) are kept, and the warning counts them.
+- Workday tenants behind a Cloudflare bot check cannot be read; IceCrawl reports this and does not try to get past it.
 - It only searches the boards you list. It is not a search of the whole web. SDK: `searchJobs()`; MCP: `icecrawl_search_jobs`.
 
 ## Limits

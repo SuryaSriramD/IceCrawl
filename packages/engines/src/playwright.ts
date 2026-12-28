@@ -26,12 +26,24 @@ class Semaphore {
   private waiters: Array<() => void> = [];
   private active = 0;
   constructor(private readonly max: number) {}
-  async acquire(): Promise<void> {
+  /** False when no slot came free within `ms`. */
+  async acquire(ms: number): Promise<boolean> {
     if (this.active < this.max) {
       this.active++;
-      return;
+      return true;
     }
-    await new Promise<void>((resolve) => this.waiters.push(resolve));
+    return new Promise<boolean>((resolve) => {
+      const waiter = () => {
+        clearTimeout(timer);
+        resolve(true);
+      };
+      const timer = setTimeout(() => {
+        // a waiter that gave up must leave the line, or it would be handed a slot nobody releases
+        this.waiters.splice(this.waiters.indexOf(waiter), 1);
+        resolve(false);
+      }, ms);
+      this.waiters.push(waiter);
+    });
   }
   release(): void {
     const next = this.waiters.shift();
@@ -150,13 +162,21 @@ export function createPlaywrightEngine(opts: PlaywrightEngineOptions = {}): Play
   async function scrape(ctx: EngineContext): Promise<EngineResult> {
     const target = assertUrlAllowed(ctx.url, ctx.allowPrivateNetworks);
     if (ctx.proxy) await assertHostPublic(target, ctx.allowPrivateNetworks);
-    await semaphore.acquire();
+    const deadline = Date.now() + ctx.timeoutMs;
+    if (!(await semaphore.acquire(ctx.timeoutMs))) throw new IceCrawlError('TIMEOUT', 'Timed out waiting for a free browser');
     let context: BrowserContext | undefined;
     let timer: NodeJS.Timeout | undefined;
     let timedOut = false;
     const blockedHosts: string[] = [];
     let unsubscribe = () => {};
-    try {
+    // covers starting the browser and opening the context too: a hung Chromium must not hold the slot
+    const expired = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        timedOut = true;
+        reject(new IceCrawlError('TIMEOUT', 'Timed out rendering the page'));
+      }, Math.max(1, deadline - Date.now()));
+    });
+    const render = async (): Promise<EngineResult> => {
       const browser = await getBrowser();
       // A pool proxy replaces the SSRF egress proxy: the request leaves from the proxy's network (see docs/stealth.md).
       const proxy = ctx.proxy ? null : await getProxy(ctx.allowPrivateNetworks);
@@ -167,7 +187,7 @@ export function createPlaywrightEngine(opts: PlaywrightEngineOptions = {}): Play
         ? `Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chrome} Mobile Safari/537.36${ctx.stealth ? '' : ' IceCrawl/0.1'}`
         : `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chrome} Safari/537.36${ctx.stealth ? '' : ' IceCrawl/0.1'}`;
       const upstream = ctx.proxy ? new URL(ctx.proxy) : null;
-      context = await browser.newContext({
+      const opened = await browser.newContext({
         ignoreHTTPSErrors: ctx.skipTlsVerification,
         userAgent,
         viewport: ctx.mobile ? { width: 390, height: 844 } : { width: 1280, height: 800 },
@@ -181,12 +201,12 @@ export function createPlaywrightEngine(opts: PlaywrightEngineOptions = {}): Play
           ? { server: upstream.origin, username: decodeURIComponent(upstream.username), password: decodeURIComponent(upstream.password) }
           : { server: proxy!.url, bypass: '<-loopback>' },
       });
+      if (timedOut) {
+        void opened.close().catch(() => undefined);
+        throw new IceCrawlError('TIMEOUT', 'Timed out rendering the page');
+      }
+      context = opened;
       if (ctx.stealth) await context.addInitScript(STEALTH_INIT_SCRIPT);
-      const live = context;
-      timer = setTimeout(() => {
-        timedOut = true;
-        void live.close().catch(() => undefined);
-      }, ctx.timeoutMs);
 
       const page = await context.newPage();
       // actions must fail before the scrape wall clock so they report ACTION_FAILED, not TIMEOUT
@@ -224,12 +244,16 @@ export function createPlaywrightEngine(opts: PlaywrightEngineOptions = {}): Play
         screenshot,
         actions,
       };
+    };
+    try {
+      return await Promise.race([render(), expired]);
     } catch (err) {
       throw mapError(err, { timedOut, blockedHosts });
     } finally {
       clearTimeout(timer);
       unsubscribe();
-      await context?.close().catch(() => undefined);
+      // a wedged browser may never answer the close
+      if (context) await Promise.race([context.close().catch(() => undefined), new Promise((r) => setTimeout(r, 5000).unref())]);
       semaphore.release();
     }
   }

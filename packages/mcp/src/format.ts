@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import type { AgentStatus, IndexResult } from '@icecrawl/sdk';
+import type { ActorRun, AgentStatus, IndexResult } from '@icecrawl/sdk';
 import type { ExtractStatusResponse, InjectionReport, JobStatusResponse, MapLink, ScrapeDocument, SearchResponse, SearchResultTrust, TrustBlock } from '@icecrawl/core';
 import { IceCrawlApiError, type JobsResult } from '@icecrawl/sdk';
 import type { VerifyReport } from '@icecrawl/sdk/verify';
@@ -146,6 +146,7 @@ export function formatJobStatus(
   o: { maxChars: number; skip: number; statusTool: string; pageChars?: number; failures?: Array<{ url?: string; error?: string }> },
 ): CallToolResult {
   const lines = [`IceCrawl ${kind} ${id}: status ${s.status} · ${s.completed}/${s.total} pages completed · ${s.creditsUsed} page(s) metered`];
+  const failed = (o.failures ?? []).map((f) => `Failed: ${f.url ?? '(unknown URL)'} — ${f.error ?? 'no reason recorded'}`);
   if (s.data.length === 0) {
     lines.push(
       s.status === 'scraping'
@@ -155,27 +156,28 @@ export function formatJobStatus(
           : `The job ended as ${s.status} with no pages; the errors endpoint lists what went wrong.`,
     );
     if (s.status === 'failed' || s.status === 'cancelled') lines.push('See the job errors for details (every failed page and robots.txt block is recorded).');
+    lines.push(...failed);
     return { content: [text(lines.join('\n'))] };
   }
 
-  const perPage = o.pageChars ?? Math.max(1500, Math.floor(o.maxChars / s.data.length));
+  const perPage = o.pageChars ?? Math.min(o.maxChars, Math.max(6000, Math.floor(o.maxChars / s.data.length)));
   let used = 0;
   const blocks: string[] = [];
   for (const [i, d] of s.data.entries()) {
-    if (blocks.length > 0 && used + perPage > o.maxChars) break;
+    if (blocks.length > 0 && used + Math.min(perPage, (d.markdown ?? d.html ?? '').length) > o.maxChars) break;
     const n = o.skip + i + 1;
     const inj = d.trust.injection;
     const mark = inj?.flagged ? ` ⚠ prompt-injection findings (highest severity: ${inj.highest})` : '';
     const body = truncateToBudget(d.markdown ?? d.html ?? '', perPage);
     blocks.push(
-      `Page ${n}: ${d.metadata.url}${d.metadata.title ? ` · ${d.metadata.title}` : ''} · verdict ${d.trust.verdict} · receipt ${d.trust.receiptId}${mark}\n${wrapUntrusted(body.text, d.metadata.url)}`,
+      `Page ${n}: ${d.metadata.url}${d.metadata.url !== d.metadata.sourceURL ? ` (requested ${d.metadata.sourceURL})` : ''}${d.metadata.title ? ` · ${d.metadata.title}` : ''} · verdict ${d.trust.verdict} · receipt ${d.trust.receiptId}${mark}\n${wrapUntrusted(body.text, d.metadata.url)}`,
     );
     used += body.text.length;
   }
   if (s.status === 'completed' && s.completed < s.total) {
     lines.push(`Only ${s.completed} of ${s.total} pages were returned; the other ${s.total - s.completed} failed or were blocked.`);
   }
-  for (const f of o.failures ?? []) lines.push(`Failed: ${f.url ?? '(unknown URL)'} — ${f.error ?? 'no reason recorded'}`);
+  lines.push(...failed);
   const shown = blocks.length;
   const nextSkip = o.skip + shown;
   lines.push(`Showing pages ${o.skip + 1}-${nextSkip} of ${o.skip + s.data.length} available${s.next ? ' (more on the server)' : ''}.`);
@@ -209,7 +211,7 @@ function flagLines(n: number, label: string, trust: SearchResultTrust | undefine
   return out;
 }
 
-export function formatSearch(res: SearchResponse, o: { maxChars: number; query: string }): CallToolResult {
+export function formatSearch(res: SearchResponse, o: { maxChars: number; query: string; dated?: boolean }): CallToolResult {
   const web = res.data.web ?? [];
   const news = res.data.news ?? [];
   const images = res.data.images ?? [];
@@ -220,7 +222,8 @@ export function formatSearch(res: SearchResponse, o: { maxChars: number; query: 
 
   web.forEach((r, i) => {
     flags.push(...flagLines(i + 1, 'Result', r.trust));
-    lines.push(`${i + 1}. ${r.title || '(no title)'}`, `   ${r.url}`);
+    const date = r.date ? ` (${r.date.slice(0, 10)})` : o.dated ? ' (date unknown)' : '';
+    lines.push(`${i + 1}. ${r.title || '(no title)'}${date}`, `   ${r.url}`);
     if (r.description) lines.push(`   ${r.description}`);
     if (r.metadata?.error) {
       lines.push(`   [page not read: ${r.metadata.error}]`);
@@ -316,6 +319,32 @@ export function formatAgentStatus(id: string, s: AgentStatus, o: { maxChars: num
   const body = truncateToBudget(inside, o.maxChars);
   const note = body.truncated ? `\nOutput was truncated to ${o.maxChars} characters.` : '';
   return { content: [text(`${header.join('\n')}${note}\n\n${wrapUntrusted(body.text, 'agent answer')}`)] };
+}
+
+export function formatActorRun(
+  run: ActorRun,
+  page: { offset: number; items: Array<Record<string, unknown>> },
+  o: { maxChars: number; statusTool: string },
+): CallToolResult {
+  const rows: string[] = [];
+  let used = 0;
+  for (const item of page.items) {
+    const row = JSON.stringify(item);
+    if (rows.length > 0 && used + row.length > o.maxChars) break;
+    rows.push(row);
+    used += row.length + 1;
+  }
+  const next = page.offset + rows.length;
+  const head = [
+    `IceCrawl actor ${run.actor} · run ${run.id}: ${run.status} · ${run.itemCount} result(s) so far${run.stats ? ` · ${Object.entries(run.stats).map(([k, v]) => `${k} ${v}`).join(', ')}` : ''}`,
+    ...(run.error ? [`${run.code ?? 'ERROR'}: ${run.error}`] : []),
+    ...(run.warning ? [`Warnings: ${run.warning}`] : []),
+    ...(rows.length > 0 ? [`Showing results ${page.offset + 1}-${next}.`] : []),
+    ...(next < run.itemCount ? [`More results: call ${o.statusTool} with offset ${next}.`] : []),
+    ...(run.status === 'RUNNING' ? [`Still running: call ${o.statusTool} with this id again in a while.`] : []),
+  ].join('\n');
+  const list = rows.length > 0 ? `\n\n${wrapUntrusted(truncateToBudget(rows.join('\n'), o.maxChars).text, 'actor results')}` : '';
+  return { ...(run.status === 'FAILED' ? { isError: true } : {}), content: [text(head + list)] };
 }
 
 export function formatInteractSessions(sessions: Array<{ id: string; status: string; createdAt: string; lastActivity: string }>): CallToolResult {

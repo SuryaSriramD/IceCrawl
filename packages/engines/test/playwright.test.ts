@@ -207,4 +207,17 @@ describe.skipIf(!hasBrowser)('playwright engine', () => {
     expect(text(a)).toContain('Rendered by JS');
     expect(text(b)).toContain('late text');
   });
+
+  it('applies the time limit to the wait for a free browser, and hands the slot on afterwards', async () => {
+    const one = createPlaywrightEngine({ noSandbox: process.env.CI === 'true', maxConcurrency: 1 });
+    try {
+      const slow = one.scrape(ctx('/hang', { timeoutMs: 4000 })).catch((e) => e);
+      const waiting = await one.scrape(ctx('/js', { timeoutMs: 300 })).catch((e) => e);
+      expect(waiting).toMatchObject({ code: 'TIMEOUT', message: expect.stringContaining('free browser') });
+      expect(await slow).toMatchObject({ code: 'TIMEOUT' });
+      expect((await one.scrape(ctx('/js'))).statusCode).toBe(200);
+    } finally {
+      await one.close();
+    }
+  });
 });

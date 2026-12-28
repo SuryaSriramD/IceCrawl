@@ -219,7 +219,7 @@ describe.skipIf(!databaseUrl || !redisUrl)('end to end: crawl, batch, map and we
     expect(body).toMatchObject({ status: 'completed', total: 3, completed: 2 });
     expect(body.data[0].links).toBeDefined();
     const errors = (await app.inject({ method: 'GET', url: `/v2/batch/scrape/${id}/errors`, headers: auth })).json();
-    expect(errors.errors).toHaveLength(1);
+    expect(errors.errors.map((e: { url: string }) => e.url).sort()).toEqual([`${o()}/missing`, 'not-a-url'].sort());
   });
 
   it('maps a site', async () => {

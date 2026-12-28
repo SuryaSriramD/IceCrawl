@@ -8,9 +8,10 @@ const KINDS = [
   ['batch', '/v2/batch/scrape/'],
   ['extract', '/v2/extract/'],
   ['agent', '/v2/agent/'],
+  ['actor', '/v2/actor-runs/'],
 ];
 
-const statusKind = (s) => (s === 'completed' ? 'good' : s === 'failed' || s === 'cancelled' ? 'bad' : 'warn');
+const statusKind = (s) => (s === 'completed' || s === 'SUCCEEDED' ? 'good' : s === 'FAILED' || s === 'ABORTED' || s === 'failed' || s === 'cancelled' ? 'bad' : 'warn');
 
 /** Finds a job by id by asking each endpoint in turn (ids are random, so at most one answers). */
 async function lookup(id) {
@@ -21,7 +22,7 @@ async function lookup(id) {
       if (!(err instanceof ApiError && (err.status === 404 || err.status === 400))) throw err;
     }
   }
-  throw new Error('No crawl, batch, extract or agent job with that id belongs to this key (jobs expire after a day).');
+  throw new Error('No crawl, batch, extract, agent or actor job with that id belongs to this key (jobs expire after a day, actor runs after 30).');
 }
 
 async function show(id) {
@@ -39,6 +40,9 @@ async function show(id) {
     const trace = await api.get(`/v2/agent/${encodeURIComponent(id)}/trace`);
     if (job.data) parts.push(h('h2', {}, 'Answer'), pre(job.data));
     parts.push(traceView(trace.events));
+  } else if (kind === 'actor') {
+    const { items } = await api.get(`/v2/actor-runs/${encodeURIComponent(id)}/items?limit=100`);
+    parts.push(h('h2', {}, `Results (${items.length} of ${job.itemCount} shown)`), pre(items));
   } else if (kind === 'extract' && job.data) {
     parts.push(h('h2', {}, 'Data'), pre(job.data));
   } else if (Array.isArray(job.data)) {
@@ -54,7 +58,7 @@ async function show(id) {
 }
 
 export async function jobsPage({ args }) {
-  const filter = h('select', {}, ...['', 'scrape', 'crawl', 'batch_scrape', 'extract'].map((e) => h('option', { value: e }, e || 'all endpoints')));
+  const filter = h('select', {}, ...['', 'scrape', 'crawl', 'batch_scrape', 'extract', 'actor'].map((e) => h('option', { value: e }, e || 'all endpoints')));
   const list = h('div', {});
   const loadList = async () => {
     const q = filter.value ? `&endpoint=${filter.value}` : '';
@@ -68,7 +72,7 @@ export async function jobsPage({ args }) {
   filter.addEventListener('change', () => void loadList());
   await loadList();
 
-  const input = h('input', { type: 'text', value: args[0] ?? '', placeholder: 'job id from a crawl, batch, extract or agent start' });
+  const input = h('input', { type: 'text', value: args[0] ?? '', placeholder: 'job id from a crawl, batch, extract, agent or actor start' });
   const out = h('div', {});
   const run = h('button', {}, 'Look up');
   action(run, out, () => show(input.value.trim()));

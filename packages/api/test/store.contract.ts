@@ -221,8 +221,11 @@ export function describeStoreContract(name: string, make: () => Promise<Store>) 
       const job = newJob();
       await store.createJob(job);
       await store.reserveUrls(job.id, 3);
-      expect(await store.recordPageResult(job.id, 'completed')).toMatchObject({ total: 3, completed: 1, failed: 0, status: 'scraping' });
-      expect(await store.recordPageResult(job.id, 'failed')).toMatchObject({ completed: 1, failed: 1 });
+      expect(await store.recordPageResult(job.id, 'https://e.com/1', 'completed')).toMatchObject({ total: 3, completed: 1, failed: 0, status: 'scraping' });
+      // the same page delivered again is not counted twice
+      expect(await store.recordPageResult(job.id, 'https://e.com/1', 'completed')).toMatchObject({ completed: 1, failed: 0 });
+      expect((await store.listRunningJobs()).map((j) => j.id)).toContain(job.id);
+      expect(await store.recordPageResult(job.id, 'https://e.com/2', 'failed')).toMatchObject({ completed: 1, failed: 1 });
       const winner = await store.finalizeJob(job.id, 'completed');
       expect(winner).toMatchObject({ id: job.id, status: 'completed' });
       expect(winner?.completedAt).not.toBeNull();
@@ -237,7 +240,7 @@ export function describeStoreContract(name: string, make: () => Promise<Store>) 
       expect(await store.cancelJob(job.id)).toBe(true);
       expect(await store.cancelJob(job.id)).toBe(false);
       expect(await store.reserveUrls(job.id, 2)).toBe(0);
-      expect(await store.recordPageResult(job.id, 'completed')).toMatchObject({ status: 'cancelled', completed: 1 });
+      expect(await store.recordPageResult(job.id, 'https://e.com/1', 'completed')).toMatchObject({ status: 'cancelled', completed: 1 });
       expect(await store.finalizeJob(job.id, 'completed')).toBeNull();
       expect((await store.getJob(job.id))?.status).toBe('cancelled');
       expect(await store.cancelJob(randomUUID())).toBe(false);
@@ -359,6 +362,26 @@ export function describeStoreContract(name: string, make: () => Promise<Store>) 
       expect((await store.listJobs(keyA, 'agent', 10)).map((j) => j.id)).toEqual([second.id, first.id]);
       expect((await store.listJobs(keyA, 'agent', 1)).map((j) => j.id)).toEqual([second.id]);
       expect(await store.listJobs(null, 'agent', 10)).toEqual([]);
+    });
+
+    it('stores actor results once per key, up to the limit, and only while the run is going', async () => {
+      const job = newJob({ type: 'actor', limit: 3, expiresAt: new Date(Date.now() - 1000) });
+      await store.createJob(job);
+      expect(await store.addActorItem(job.id, 'a', { website: 1, n: 1, emails: 1 })).toBe(true);
+      expect(await store.addActorItem(job.id, 'a', { n: 9 })).toBe(false);
+      const stored = await Promise.all(['b', 'c', 'd', 'e'].map((k) => store.addActorItem(job.id, k, { k })));
+      expect(stored.filter(Boolean)).toHaveLength(2);
+      expect(await store.getJob(job.id)).toMatchObject({ total: 3, completed: 3 });
+      expect((await store.listActorItems(job.id, 0, 10))[0]).toSatisfy((i) => Object.keys(i as object).join() === 'website,n,emails');
+      expect(await store.listActorItems(job.id, 1, 1)).toHaveLength(1);
+
+      const over = newJob({ type: 'actor', limit: 3 });
+      await store.createJob(over);
+      await store.cancelJob(over.id);
+      expect(await store.addActorItem(over.id, 'a', {})).toBe(false);
+
+      await store.deleteExpiredJobs(new Date());
+      expect(await store.listActorItems(job.id, 0, 10)).toEqual([]);
     });
 
     it('deletes expired jobs together with their pages and receipts', async () => {

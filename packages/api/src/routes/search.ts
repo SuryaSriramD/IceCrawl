@@ -9,7 +9,8 @@ import {
   type SearchResultTrust,
   type SearchWebResult,
 } from '@icecrawl/core';
-import { assertUrlAllowed, type SearchProvider } from '@icecrawl/engines';
+import { assertUrlAllowed, parseTbs, type SearchProvider } from '@icecrawl/engines';
+import { jobPostingsFromHtml } from '@icecrawl/scraper';
 import { scanForInjection, summarizeScan } from '@icecrawl/trust';
 import { mapPool } from '../pool';
 import { LLM_HELP, scrapeAndPersist, type ScrapeServiceDeps } from '../scrape-service';
@@ -20,6 +21,13 @@ export interface SearchRouteDeps extends ScrapeServiceDeps {
 }
 
 const SCRAPE_CONCURRENCY = 4;
+const WINDOW_DAYS = { day: 1, week: 7, month: 31, year: 366 };
+
+/** Drops results dated before the window and puts the undated ones last: most web engines give no date, so dropping those would empty the list. */
+function inWindow<T extends { date?: string }>(items: T[], days: number): T[] {
+  const cutoff = Date.now() - (days + 1) * 86_400_000; // a day of slack for time zones and date-only values
+  return items.filter((r) => !(Date.parse(r.date ?? '') < cutoff)).sort((a, b) => Number(!a.date) - Number(!b.date));
+}
 const DOCUMENT_FIELDS = ['markdown', 'html', 'rawHtml', 'links', 'screenshot', 'json', 'summary', 'actions', 'warning'] as const;
 
 async function scrapeResult(
@@ -30,11 +38,15 @@ async function scrapeResult(
 ): Promise<SearchWebResult> {
   try {
     const normalized = normalizeScrapeRequest({ ...options, url: hit.url });
-    const { payload } = await scrapeAndPersist(deps, normalized, { apiKeyId });
+    const { run, payload } = await scrapeAndPersist(deps, normalized, { apiKeyId });
     if (payload.success === true) {
       const data = payload.data as Record<string, unknown> & { metadata: SearchWebResult['metadata']; trust: SearchResultTrust };
       const content = Object.fromEntries(DOCUMENT_FIELDS.filter((f) => data[f] !== undefined).map((f) => [f, data[f]]));
-      return { ...hit, ...content, metadata: data.metadata, trust: { ...hit.trust, ...data.trust } };
+      // the page itself often says when it was posted, which the search engine did not
+      // a list page has many postings, and the date of one says nothing about the page
+      const postings = hit.date ? [] : jobPostingsFromHtml(run.rawHtml, run.finalUrl);
+      const published = hit.date ?? (postings.length === 1 ? postings[0].postedAt : undefined);
+      return { ...hit, ...(published ? { date: published } : {}), ...content, metadata: data.metadata, trust: { ...hit.trust, ...data.trust } };
     }
     return {
       ...hit,
@@ -120,6 +132,15 @@ export function registerSearchRoute(v2: FastifyInstance, deps: SearchRouteDeps):
       if (web.length > targets.length) warnings.push(`Only the first ${targets.length} results were scraped (ICECRAWL_SEARCH_MAX_SCRAPE).`);
       const scraped = await mapPool(targets, SCRAPE_CONCURRENCY, (hit) => scrapeResult(deps, options, hit, req.apiKeyId));
       web = [...scraped, ...web.slice(targets.length)];
+    }
+
+    const { timeRange } = parseTbs(n.tbs);
+    if (timeRange) {
+      web = inWindow(web, WINDOW_DAYS[timeRange]);
+      news = inWindow(news, WINDOW_DAYS[timeRange]);
+      const all = [...web, ...news];
+      const undated = all.filter((r) => !r.date).length;
+      if (undated > 0) warnings.push(`${undated} of ${all.length} result(s) have no date, so the time filter could not be checked for them; they are listed last.`);
     }
 
     const data: SearchResponse['data'] = {};

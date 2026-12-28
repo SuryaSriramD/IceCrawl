@@ -102,6 +102,8 @@ export interface AppConfig {
   llmMaxInputChars: number;
   llmMaxOutputTokens: number;
   searxngUrl?: string;
+  /** Pays for the lookups of the referrals actor. */
+  firecrawlApiKey?: string;
   searchMaxScrape: number;
   maxUploadBytes: number;
   /** Whether POST /v2/interact/{id}/execute may run code (node only). Off unless the operator turns it on. */
@@ -163,6 +165,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     llmMaxInputChars: positiveInt(env, 'ICECRAWL_LLM_MAX_INPUT_CHARS', 100_000),
     llmMaxOutputTokens: positiveInt(env, 'ICECRAWL_LLM_MAX_OUTPUT_TOKENS', 4096),
     searxngUrl: loadSearxngUrl(env),
+    firecrawlApiKey: env.ICECRAWL_FIRECRAWL_API_KEY || undefined,
     searchMaxScrape: positiveInt(env, 'ICECRAWL_SEARCH_MAX_SCRAPE', 20),
     maxUploadBytes: positiveInt(env, 'ICECRAWL_MAX_UPLOAD_BYTES', 50 * 1024 * 1024),
     interactCode: env.ICECRAWL_INTERACT_CODE === 'true',

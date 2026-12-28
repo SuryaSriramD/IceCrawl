@@ -9,6 +9,7 @@ import { registerMapRoute } from './routes/map';
 import { registerJobBoardRoute } from './routes/job-board';
 import type { JsonFetcher } from './jobs/careers';
 import { registerAdminRoutes } from './routes/admin';
+import { registerActorRoutes } from './routes/actors';
 import { registerAgentRoutes } from './routes/agent';
 import { registerDashboardRoutes } from './routes/dashboard';
 import { registerIndexRoutes } from './routes/index-search';
@@ -150,6 +151,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       registerParseRoutes(v2, deps);
       registerInteractRoutes(v2, deps);
       registerAgentRoutes(v2, deps);
+      registerActorRoutes(v2, deps);
       registerIndexRoutes(v2, { store: deps.store, providers: deps.providers, injection: deps.scraper.injection });
       registerMonitorRoutes(v2, { monitors: deps.monitors, queues: deps.jobs?.queues, useAuth: deps.useAuth, allowPrivateNetworks: deps.jobs?.allowPrivateNetworks, monitorMinIntervalMinutes: deps.monitorMinIntervalMinutes });
       registerTeamRoutes(v2, { store: deps.store, useAuth: deps.useAuth, workerConcurrency: deps.team?.workerConcurrency });

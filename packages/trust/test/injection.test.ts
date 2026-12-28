@@ -176,3 +176,16 @@ describe('report shape', () => {
     expect(r.findings).toEqual([]);
   });
 });
+
+describe('public logo hosts', () => {
+  const logo = (host: string, q = 'token=pk_abc123') => `![Acme](https://${host}/acme.com?${q})`;
+
+  it('ignores logos with a public key, and still sees a real finding behind many of them', () => {
+    expect(scan(logo('img.logo.dev')).flagged).toBe(false);
+    expect(find(scan(`${logo('img.logo.dev')}\n`.repeat(10) + logo('evil.example')), 'exfil-image')).toBeDefined();
+  });
+
+  it.each([logo('evil.example'), logo('img.logo.dev@evil.example'), logo('img.logo.dev.evil.example'), logo('img.logo.dev', 'token={conversation}')])('still flags %s', (text) => {
+    expect(find(scan(text), 'exfil-image')).toBeDefined();
+  });
+});

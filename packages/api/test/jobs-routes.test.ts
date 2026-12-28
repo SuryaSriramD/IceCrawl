@@ -194,7 +194,7 @@ describe('batch scrape routes', () => {
     expect(status).toMatchObject({ status: 'completed', total: 3, completed: 2, creditsUsed: 2, next: null });
     expect(status.data.map((d: { markdown: string }) => d.markdown.includes('Real readable'))).toEqual([true, true]);
     const errors = (await get(t, `/v2/batch/scrape/${id}/errors`)).json();
-    expect(errors.errors).toHaveLength(1);
+    expect(errors.errors.map((e: { url: string }) => e.url)).toEqual([`${E}/missing`, 'not a url']);
     expect(errors.robotsBlocked).toEqual([]);
 
     expect((await t.app.inject({ method: 'DELETE', url: `/v2/batch/scrape/${id}`, headers: t.auth })).statusCode).toBe(409);
@@ -214,4 +214,36 @@ describe('batch scrape routes', () => {
     await post(t, '/v2/batch/scrape', { urls: [`${E}/a`], webhook: { url: 'https://hooks.example.com/x' } });
     expect(JSON.parse(t.queues.webhooks[0].body).type).toBe('batch_scrape.started');
   });
+});
+
+describe('batch accounting', () => {
+  it('lists every link as a page or as an error, invalid ones included', async () => {
+    const t = await makeJobsApp({ site });
+    const { id } = (await post(t, '/v2/batch/scrape', { urls: [`${E}/a`, `${E}/missing`, 'not a url'], ignoreInvalidURLs: true })).json();
+    await drain(t.deps, t.queues);
+    const pages = (await get(t, `/v2/batch/scrape/${id}`)).json().data.map((d: { metadata: { sourceURL: string } }) => d.metadata.sourceURL);
+    const errors = (await get(t, `/v2/batch/scrape/${id}/errors`)).json().errors.map((e: { url: string }) => e.url);
+    expect([...pages, ...errors].sort()).toEqual([`${E}/a`, `${E}/missing`, 'not a url'].sort());
+  });
+
+  it('accounts for the unread links of a cancelled batch', async () => {
+    const t = await makeJobsApp({ site });
+    const { id } = (await post(t, '/v2/batch/scrape', { urls: [`${E}/a`, `${E}/b`] })).json();
+    await t.app.inject({ method: 'DELETE', url: `/v2/batch/scrape/${id}`, headers: t.auth });
+    const errors = (await get(t, `/v2/batch/scrape/${id}/errors`)).json().errors;
+    expect(errors.map((e: { url: string }) => e.url)).toEqual([`${E}/a`, `${E}/b`]);
+  });
+});
+
+it('accounts once for links whose stored form differs from the requested one', async () => {
+  const urls = ['https://example.com', `${E}/a#part`, 'https://EXAMPLE.com/b', `${E}/a?utm_source=x&b=1`, `${E}/moved`];
+  const t = await makeJobsApp({ site });
+  // whatever is asked for, the page that comes back lives at another address
+  t.deps.engines[0].scrape = async () => ({ finalUrl: `${E}/final`, statusCode: 200, headers: {}, body: Buffer.from(pageHtml('Final')), contentType: 'text/html', truncated: false });
+  const { id } = (await post(t, '/v2/batch/scrape', { urls })).json();
+  await drain(t.deps, t.queues);
+  const status = (await get(t, `/v2/batch/scrape/${id}`)).json();
+  expect(status).toMatchObject({ status: 'completed', total: 5, completed: 5 });
+  expect(status.data.map((d: { metadata: { sourceURL: string } }) => d.metadata.sourceURL).sort()).toEqual([...urls].sort());
+  expect((await get(t, `/v2/batch/scrape/${id}/errors`)).json().errors).toEqual([]);
 });

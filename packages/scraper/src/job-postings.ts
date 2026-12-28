@@ -86,28 +86,33 @@ function toPosting(o: Record<string, unknown>, baseUrl: string): JobPosting | nu
   };
 }
 
-function walk(node: unknown, out: Record<string, unknown>[]): void {
-  if (Array.isArray(node)) return node.forEach((n) => walk(n, out));
+function walk(node: unknown, wanted: string, out: Record<string, unknown>[]): void {
+  if (Array.isArray(node)) return node.forEach((n) => walk(n, wanted, out));
   if (!node || typeof node !== 'object') return;
   const o = node as Record<string, unknown>;
   const type = o['@type'];
-  if (type === 'JobPosting' || (Array.isArray(type) && type.includes('JobPosting'))) out.push(o);
-  for (const key of ['@graph', 'itemListElement', 'item', 'mainEntity']) walk(o[key], out);
+  if (type === wanted || (Array.isArray(type) && type.includes(wanted))) out.push(o);
+  for (const key of ['@graph', 'itemListElement', 'item', 'mainEntity']) walk(o[key], wanted, out);
 }
 
-/** The schema.org JobPosting records embedded in a page (`<script type="application/ld+json">`), as plain data. */
-export function jobPostingsFromHtml(html: string, baseUrl: string): JobPosting[] {
+/** The schema.org records of one type embedded in a page (`<script type="application/ld+json">`), as the page wrote them. */
+export function schemaRecords(html: string, type: string): Record<string, unknown>[] {
   const { document } = parseHTML(html);
   const found: Record<string, unknown>[] = [];
   for (const s of Array.from(document.querySelectorAll('script[type="application/ld+json"]'))) {
     try {
-      walk(JSON.parse(s.textContent ?? ''), found);
+      walk(JSON.parse(s.textContent ?? ''), type, found);
     } catch {
       // a script with broken JSON is skipped, the rest of the page is still read
     }
   }
+  return found;
+}
+
+/** The schema.org JobPosting records embedded in a page (`<script type="application/ld+json">`), as plain data. */
+export function jobPostingsFromHtml(html: string, baseUrl: string): JobPosting[] {
   const seen = new Set<string>();
-  return found
+  return schemaRecords(html, 'JobPosting')
     .map((o) => toPosting(o, baseUrl))
     .filter((p): p is JobPosting => p !== null)
     .filter((p) => {

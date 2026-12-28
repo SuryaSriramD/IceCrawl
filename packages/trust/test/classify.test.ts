@@ -133,3 +133,31 @@ describe('classify', () => {
     expect(c.confidence).toBeLessThan(0.9);
   });
 });
+
+describe('closed jobs seen by the daily feed', () => {
+  const job = (requestedUrl: string, finalUrl: string) => classify(input({ requestedUrl, finalUrl }));
+
+  it('reads the notice when a badge runs into it, or long links stand before it', () => {
+    expect(classify(input({ markdown: `No Longer Accepting ApplicationsFull-time\n\n${longText}` })).reasons).toContain('job_closed_wording');
+    const banner = `[![Promo](https://x.example/${'a'.repeat(500)}.png)](https://x.example/?utm_source=${'b'.repeat(500)})`;
+    expect(classify(input({ markdown: `${banner}\n\nApplications are closed\n\n${longText.repeat(6)}` })).reasons).toContain('job_closed_wording');
+  });
+
+  it('flags a not_found redirect and a job that ended on a job search', () => {
+    expect(job('https://apply.workable.com/acme/j/ABC123/', 'https://apply.workable.com/acme/?not_found=true').reasons).toContain('not_found_redirect');
+    expect(job('https://boards.greenhouse.io/acme/jobs/7654321', 'https://www.acme.example/careers/search').reasons).toContain('redirected_to_listing_page');
+  });
+
+  it.each([
+    ['https://www.linkedin.com/jobs/view/4123456789', 'https://in.linkedin.com/jobs/view/engineer-at-acme-4123456789'],
+    ['https://boards.greenhouse.io/acme/jobs/7654321', 'https://www.acme.example/careers/jobs?gh_jid=7654321'],
+    ['https://acme.example/careers/2026', 'https://jobs.other.example/careers'],
+  ])('leaves %s alone', (from, to) => {
+    expect(job(from, to).verdict).toBe('ok');
+  });
+
+  it('does not call a job list closed because one of its jobs expired', () => {
+    const html = `<title>Jobs</title><script>[{"validThrough":"2020-01-01"},{"validThrough":"2099-01-01"}]</script>${longText}`;
+    expect(classify(input({ html })).verdict).toBe('ok');
+  });
+});

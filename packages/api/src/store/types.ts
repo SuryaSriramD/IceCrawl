@@ -42,7 +42,7 @@ export interface SnapshotMeta {
   bytes: number;
 }
 
-export type JobType = 'crawl' | 'batch' | 'extract' | 'agent';
+export type JobType = 'crawl' | 'batch' | 'extract' | 'agent' | 'actor';
 export type JobStatus = 'scraping' | 'completed' | 'failed' | 'cancelled';
 
 export interface JobRecord {
@@ -131,8 +131,10 @@ export interface Store {
   createJob(job: NewJob): Promise<void>;
   getJob(id: string): Promise<JobRecord | null>;
   reserveUrls(jobId: string, requested: number): Promise<number>;
+  /** Counts one page once: the same URL reported again (a re-delivered page) changes nothing. */
   recordPageResult(
     jobId: string,
+    url: string,
     outcome: 'completed' | 'failed',
   ): Promise<{ total: number; completed: number; failed: number; status: JobStatus }>;
   finalizeJob(jobId: string, status: 'completed' | 'failed'): Promise<JobRecord | null>;
@@ -144,6 +146,13 @@ export interface Store {
   ): Promise<void>;
   listJobErrors(jobId: string): Promise<JobError[]>;
   listJobPages(jobId: string, skip: number, maxBytes: number): Promise<{ items: Record<string, unknown>[]; nextSkip: number | null }>;
+  /** Adds one result to a run's dataset. False when it was not stored: the run is over, its limit is reached or the key is already there. */
+  addActorItem(jobId: string, key: string, item: Record<string, unknown>): Promise<boolean>;
+  listActorItems(jobId: string, offset: number, limit: number): Promise<Record<string, unknown>[]>;
+  /** URLs of the job that were read successfully. */
+  listJobPageUrls(jobId: string): Promise<string[]>;
+  /** Running jobs of every key. */
+  listRunningJobs(): Promise<JobRecord[]>;
   listActiveJobs(apiKeyId: string | null): Promise<JobRecord[]>;
   /** The newest jobs of one type for an API key, newest first. */
   listJobs(apiKeyId: string | null, type: JobType, limit: number): Promise<JobRecord[]>;

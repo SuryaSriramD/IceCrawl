@@ -16,6 +16,9 @@ export class MemoryQueues implements JobQueues {
   async addAgent(jobId: string): Promise<void> {
     this.jobs.push({ kind: 'agent', jobId });
   }
+  async addActor(jobId: string): Promise<void> {
+    this.jobs.push({ kind: 'actor', jobId });
+  }
   async addMonitor(checkId: string): Promise<void> {
     this.jobs.push({ kind: 'monitor', checkId });
   }
@@ -48,6 +51,9 @@ export class MemoryQueues implements JobQueues {
   async clearJob(jobId: string): Promise<void> {
     this.cleared.push(jobId);
     this.seen.delete(jobId);
+  }
+  async pendingJobIds(): Promise<Set<string>> {
+    return new Set(this.jobs.flatMap((j) => ('jobId' in j ? [j.jobId] : [])));
   }
   async close(): Promise<void> {}
 

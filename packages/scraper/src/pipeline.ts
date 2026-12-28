@@ -90,6 +90,10 @@ const FATAL: ReadonlySet<ErrorCode> = new Set<ErrorCode>([
   'ACTION_FAILED',
 ]);
 
+/** A page that says the job is gone is an answer: another engine that misses the notice must not turn it into 'ok'. */
+const CLOSED_REASONS = new Set(['job_closed_wording', 'job_valid_through_passed', 'greenhouse_closed_job_redirect', 'not_found_redirect', 'redirected_to_listing_page']);
+const saysClosed = (a: { reasons: string[] }) => a.reasons.some((r) => CLOSED_REASONS.has(r));
+
 interface Analyzed {
   engine: string;
   result: EngineResult;
@@ -155,19 +159,24 @@ export async function runScrape(deps: ScrapeDeps, n: NormalizedScrape): Promise<
   const pool = deps.config.proxies;
   const tiers = proxyTiers(request.proxy, pool);
   const host = new URL(request.url).hostname;
+  // one time limit for the whole scrape, however many engines and proxy tiers it takes
+  const deadline = Date.now() + request.timeout;
 
   for (const [t, tier] of tiers.entries()) {
     if (t > 0 && last) warnings.push(`Escalated to the ${tier} proxy tier after a ${last.verdict} response.`);
     const proxy = tier && pool ? pool.next(tier) : null;
-    for (const pick of picks) {
+    for (const [p, pick] of picks.entries()) {
       const started = Date.now();
+      const left = deadline - started;
+      if (left <= 0) break;
       let result: EngineResult;
       try {
         if (proxy) await deps.config.throttle?.wait(host);
         result = await pick.engine.scrape({
           url: request.url,
           headers: request.headers ?? {},
-          timeoutMs: request.timeout,
+          // keep a quarter of the time for the next engine, so a slow page can still be read without the browser
+          timeoutMs: Math.max(1, Math.floor(p < picks.length - 1 ? left * 0.75 : left)),
           skipTlsVerification: request.skipTlsVerification,
           allowPrivateNetworks: deps.config.allowPrivateNetworks,
           maxBytes: deps.config.maxResponseBytes,
@@ -206,10 +215,10 @@ export async function runScrape(deps: ScrapeDeps, n: NormalizedScrape): Promise<
         ...(tier ? { proxyTier: tier } : {}),
       });
       last = analyzed;
-      if (accept(analyzed)) break;
+      if (accept(analyzed) || saysClosed(analyzed)) break;
     }
     // only proxy: auto escalates, and only when the page was refused rather than empty or broken
-    if (!last || accept(last) || request.proxy !== 'auto' || !ESCALATE.has(last.verdict)) break;
+    if (deadline <= Date.now() || !last || accept(last) || request.proxy !== 'auto' || !ESCALATE.has(last.verdict)) break;
   }
 
   if (!last) throw lastError ?? new IceCrawlError('NO_ENGINE', 'No engine produced a result');

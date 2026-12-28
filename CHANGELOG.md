@@ -4,6 +4,21 @@ All notable changes to IceCrawl. The project follows semantic versioning once 1.
 
 ## Unreleased
 
+- Job search takes a company name, suggests the right board after a 404, keeps the job type in compact rows and matches it regardless of spaces and hyphens.
+- `maxYears` reads the experience asked rather than the smallest number of years anywhere in the text, and now works for Lever requirement lists and schema.org pages.
+- A Cloudflare bot check (seen on Workday) is reported as such instead of being retried as a rate limit.
+- Search: news results get their date; with `tbs`, results dated before the window are dropped and undated ones are listed last with a warning.
+- Batch status shows at least 6000 characters per page and pages through the rest.
+- Closed jobs: a `not_found=true` redirect, a job address that ends on a job search or list without its id, and "No Longer Accepting Applications" run together with the next word are `soft_404`. A list of jobs is only called expired when every `validThrough` on it has passed, and another engine can no longer overrule a page that says the job is closed.
+- `onlyMainContent` drops promotional strips above the page heading. Converter version 5: receipts made with version 4 report their replay as skipped.
+- Prompt-injection scan: logos from public logo hosts (such as `img.logo.dev`) with their public key in the address are no longer findings. Scanner version 2.
+- Job search: later pages (`offset`) come from the first call's list, kept for 30 minutes, so a board that times out in between cannot shift them.
+- Batches: every link ends up as a page or in `/errors`, including invalid links, links a crashed worker lost and links left by a cancelled batch; a page delivered twice counts once (migration 010). When a worker starts, batches and crawls with nothing left in the queue are finished instead of staying `scraping`.
+- Timeouts: `timeout` covers the whole scrape, including the wait for a free browser and every engine tried. The SDK gives up after 30 seconds on starting or cancelling a crawl or batch, 60 seconds on its status, 15 seconds after a scrape's own `timeout` (not for `json` and `summary`, where a model runs afterwards), and 200 seconds on job searches, `map` and `search`.
+- `scripts/watchdog.ps1` (Windows) restarts the API and worker containers or the MCP task when they stop answering on this PC. undici 6.29.2 fixes a crash of the whole API process.
+
+- Actors: `GET /v2/actors`, `POST /v2/actors/{name}/runs`, `/v2/actor-runs` with status, abort and a dataset per run (JSON or CSV, kept 30 days). Twelve actors: `leads` (public business contacts from web searches or a list of sites), `linkedin` (public profiles and companies found through web search), `referrals` (people at named companies with work emails, through a paid Firecrawl key in `ICECRAWL_FIRECRAWL_API_KEY`), `places` (Google Maps), `youtube`, `products`, `amazon`, `app-store`, `play-store`, `web-search`, `github` and `hacker-news`. SDK `runActor()` / `getActorItems()`, MCP `list_actors`, `run_actor`, `check_actor_run`, `abort_actor_run`. See docs/actors.md.
+
 - Jobs: `POST /v2/jobs/search` (SDK `searchJobs()`, MCP `icecrawl_search_jobs`) reads up to 25 company boards at once and returns one list filtered by words, location and remote. `/v2/jobs` now also finds a board address inside a page's scripts and follows up to three careers pages of the same site.
 
 - A scrape refused as `blocked` or `captcha` now says what to try next: run IceCrawl on your own connection with the browser engine, or use your own proxies.

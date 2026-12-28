@@ -45,6 +45,10 @@ export class BullQueues implements JobQueues {
     await this.scrapeQueue.add('agent', { kind: 'agent', jobId }, { attempts: 1, removeOnComplete: true, removeOnFail: 1000 });
   }
 
+  async addActor(jobId: string): Promise<void> {
+    await this.scrapeQueue.add('actor', { kind: 'actor', jobId }, { attempts: 1, removeOnComplete: true, removeOnFail: 1000 });
+  }
+
   async addMonitor(checkId: string): Promise<void> {
     await this.scrapeQueue.add('monitor', { kind: 'monitor', checkId }, { attempts: 1, removeOnComplete: true, removeOnFail: 1000 });
   }
@@ -96,11 +100,12 @@ export class BullQueues implements JobQueues {
     if (o.maxConcurrency) {
       const key = `${this.prefix}:active:${jobId}`;
       const n = await this.connection.incr(key);
-      await this.connection.expire(key, 600);
       if (n > o.maxConcurrency) {
         await this.connection.decr(key);
         return { ok: false, retryInMs: 200 };
       }
+      // only a taken slot renews the expiry: waiting pages would otherwise keep a dead worker's slot alive for ever
+      await this.connection.expire(key, 600);
       release = async () => {
         await this.connection.decr(key);
       };
@@ -119,6 +124,12 @@ export class BullQueues implements JobQueues {
 
   async clearJob(jobId: string): Promise<void> {
     await this.connection.del(`${this.prefix}:seen:${jobId}`, `${this.prefix}:active:${jobId}`, `${this.prefix}:slot:${jobId}`);
+  }
+
+  async pendingJobIds(): Promise<Set<string>> {
+    const items = await this.scrapeQueue.getJobs(['active', 'waiting', 'prioritized', 'delayed', 'paused']);
+    // an item that finished during the read comes back undefined
+    return new Set(items.flatMap((i) => (i?.data && 'jobId' in i.data ? [i.data.jobId] : [])));
   }
 
   /** Throws when Redis cannot be reached. */
@@ -149,6 +160,11 @@ export function startWorkers(
     },
     { connection: q.connection, prefix: q.prefix, concurrency: o.concurrency },
   );
+
+  scrapeWorker.on('failed', (job, err) => {
+    // finishedOn is only set once no retry is left
+    if (job?.finishedOn) h.lost?.(job.data, err.message).catch((e: Error) => console.error('[icecrawl] could not record a lost page:', e.message));
+  });
 
   const webhookWorker = new Worker<WebhookJobData>(
     WEBHOOK_QUEUE,

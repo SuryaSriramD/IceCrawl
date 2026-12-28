@@ -1,7 +1,8 @@
 import { parseHTML } from 'linkedom';
 import TurndownService from 'turndown';
+import { JOB_CLOSED } from '@icecrawl/trust';
 
-export const CONVERTER = { name: 'icecrawl-convert', version: '4' } as const;
+export const CONVERTER = { name: 'icecrawl-convert', version: '5' } as const;
 
 export interface ConvertOptions {
   url: string;
@@ -156,6 +157,31 @@ function pruneFurniture(scope: Element): void {
   }
 }
 
+const PROMO_LINK = /[?&]utm_[a-z]+=/i;
+const PROMO_ASSET = /\/(campaigns?|promos?|ribbons?)\//i;
+const PROMO_NAME = /(^|[\s_-])(promo|ribbon|announcement|campaign)([\s_-]|$)/i;
+
+/** Removes short promotional strips at the top of the page, above its heading. Anything with a heading, an ordinary link or a job-status line stays. */
+function dropTopBanners(scope: Element): void {
+  const all = normalizeText(scope.textContent ?? '');
+  // careers pages tag their own job links with utm_source too
+  const isPromo = (el: Element) => (PROMO_LINK.test(el.getAttribute('href') ?? '') && !/job|career|apply/i.test((el.getAttribute('href') ?? '').split('?')[0])) || PROMO_ASSET.test(el.getAttribute('src') ?? '');
+  const isStrip = (el: Element) =>
+    el !== scope && textLength(el) <= 400 && all.indexOf(normalizeText(el.textContent ?? '')) <= 200 && el.querySelector('h1, h2, h3, form, main, article') == null && !JOB_CLOSED.test(el.textContent ?? '');
+  const above: Element[] = [];
+  for (const el of Array.from(scope.querySelectorAll('*'))) {
+    if (/^h1$/i.test(el.nodeName)) {
+      for (const start of above) {
+        let strip = start;
+        for (let up = strip.parentElement; up && isStrip(up) && Array.from(up.querySelectorAll('a[href]')).every(isPromo); up = up.parentElement) strip = up;
+        if (isStrip(strip)) strip.remove();
+      }
+      return;
+    }
+    if (isPromo(el) || PROMO_NAME.test(`${el.getAttribute('class') ?? ''} ${el.getAttribute('id') ?? ''}`)) above.push(el);
+  }
+}
+
 export function convertHtml(html: string, o: ConvertOptions): Converted {
   // linkedom throws on blank input
   const { document } = parseHTML(html.trim() ? html : '<html><body></body></html>') as unknown as { document: Document };
@@ -192,6 +218,7 @@ export function convertHtml(html: string, o: ConvertOptions): Converted {
     const scope = contentScope(document);
     const headingOutside = heading !== null && !scope.contains(heading.element);
     pruneFurniture(scope);
+    dropTopBanners(scope);
     contentHtml = (headingOutside ? `<h1>${escapeHtml(heading!.text)}</h1>\n` : '') + scope.innerHTML;
   }
 

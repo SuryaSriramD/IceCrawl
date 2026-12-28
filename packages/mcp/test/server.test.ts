@@ -49,7 +49,7 @@ describe('tool registry', () => {
     const { mcp, close } = await connect(client);
     const tools = await mcp.listTools();
     expect(tools.tools.map((t) => t.name).sort()).toEqual(
-      ['icecrawl_agent', 'icecrawl_batch_scrape', 'icecrawl_cancel_crawl', 'icecrawl_check_agent_status', 'icecrawl_check_batch_status', 'icecrawl_check_crawl_status', 'icecrawl_check_extract_status', 'icecrawl_crawl', 'icecrawl_extract', 'icecrawl_jobs', 'icecrawl_list_interact_sessions', 'icecrawl_map', 'icecrawl_scrape', 'icecrawl_search', 'icecrawl_search_index', 'icecrawl_search_jobs', 'icecrawl_verify_receipt'].sort(),
+      ['icecrawl_abort_actor_run', 'icecrawl_agent', 'icecrawl_batch_scrape', 'icecrawl_cancel_crawl', 'icecrawl_check_actor_run', 'icecrawl_check_agent_status', 'icecrawl_check_batch_status', 'icecrawl_check_crawl_status', 'icecrawl_check_extract_status', 'icecrawl_crawl', 'icecrawl_extract', 'icecrawl_jobs', 'icecrawl_list_actors', 'icecrawl_list_interact_sessions', 'icecrawl_map', 'icecrawl_run_actor', 'icecrawl_scrape', 'icecrawl_search', 'icecrawl_search_index', 'icecrawl_search_jobs', 'icecrawl_verify_receipt'].sort(),
     );
     for (const t of tools.tools) {
       expect(t.description?.length ?? 0).toBeGreaterThan(40);
@@ -391,6 +391,35 @@ describe('search and extract tools', () => {
 
   it('tells the model that search results and extracted data are untrusted', () => {
     expect(SERVER_INSTRUCTIONS).toContain('Search results and extracted data');
+  });
+});
+
+describe('actor tools', () => {
+  const run = { success: true, id: 'r1', actor: 'leads', status: 'RUNNING', input: {}, itemCount: 3, startedAt: 's', expiresAt: 'e' };
+
+  it('starts a run and pages through its results as untrusted data', async () => {
+    const items = [{ name: 'A' }, { name: 'B' }, { name: 'C' }];
+    const { client, calls } = api((c) => ({ json: c.method === 'POST' ? { success: true, id: 'r1' } : c.path.includes('/items') ? { success: true, total: 3, offset: 0, items } : run }));
+    const { mcp, close } = await connect(client);
+    expect(textOf(await mcp.callTool({ name: 'icecrawl_run_actor', arguments: { actor: 'leads', input: { queries: ['q q'] } } }))).toContain('run r1');
+    expect(calls[0]).toMatchObject({ method: 'POST', path: '/v2/actors/leads/runs', body: { queries: ['q q'] } });
+    const t = textOf(await mcp.callTool({ name: 'icecrawl_check_actor_run', arguments: { id: 'r1' } }));
+    expect(t).toContain('RUNNING · 3 result(s)');
+    expect(t).toContain('<<<ICECRAWL_UNTRUSTED_CONTENT');
+    expect(t).toContain('{"name":"C"}');
+    expect(t).not.toContain('More results');
+    await close();
+  });
+
+  it('says where to read on when the output budget is used up, and marks a failed run', async () => {
+    const items = [{ name: 'x'.repeat(400) }, { name: 'y'.repeat(400) }, { name: 'z'.repeat(400) }];
+    const { client } = api((c) => ({ json: c.path.includes('/items') ? { success: true, total: 3, offset: 0, items } : { ...run, status: 'FAILED', code: 'TIMEOUT', error: 'too slow' } }));
+    const { mcp, close } = await connect(client);
+    const r = await mcp.callTool({ name: 'icecrawl_check_actor_run', arguments: { id: 'r1', maxChars: 500 } });
+    expect(r.isError).toBe(true);
+    expect(textOf(r)).toContain('TIMEOUT: too slow');
+    expect(textOf(r)).toContain('offset 1');
+    await close();
   });
 });
 

@@ -1,6 +1,7 @@
 import { buildApp } from './app';
 import { loadConfig } from './config';
 import { startReaper } from './jobs/reaper';
+import { clearStuckJobs } from './jobs/processor';
 import { startMonitorScheduler } from './monitor/scheduler';
 import { startJobWorkers } from './jobs/runner';
 import { createRuntime } from './runtime';
@@ -42,6 +43,10 @@ const app = buildApp({
   },
 });
 
+if (config.runWorker) {
+  const cleared = await clearStuckJobs(rt.jobDeps);
+  if (cleared > 0) console.log(`[icecrawl] finished ${cleared} stuck job(s) left by the last run`);
+}
 const workers = config.runWorker ? startJobWorkers(rt.queues, rt.jobDeps, rt.delivery, { concurrency: config.workerConcurrency }) : null;
 const stopReaper = startReaper(rt.store, { maxRuntimeMs: config.jobMaxRuntimeHours * 3_600_000 });
 

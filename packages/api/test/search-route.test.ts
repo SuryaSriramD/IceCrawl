@@ -48,6 +48,14 @@ describe('POST /v2/search', () => {
     expect(provider.calls[0]).toMatchObject({ query: 'ice crawl', limit: 5, sources: ['web'], tbs: 'qdr:w', includeDomains: ['a.test'], timeoutMs: 60_000 });
   });
 
+  it('with a time filter drops results dated before it and lists undated ones last', async () => {
+    const dated = (n: number, ageDays: number) => ({ ...webHit(`${A}/d${n}`), date: new Date(Date.now() - ageDays * 86_400_000).toISOString() });
+    const t = await makeJobsApp({ search: fakeSearch({ web: [webHit(`${A}/undated`), dated(1, 30), dated(2, 2)] }) });
+    const body = (await search(t, { query: 'q', tbs: 'qdr:w' })).json();
+    expect(body.data.web.map((r: { url: string }) => r.url)).toEqual([`${A}/d2`, `${A}/undated`]);
+    expect(body.warning).toContain('1 of 2 result(s) have no date');
+  });
+
   it('returns images and news only when they were requested', async () => {
     const provider = fakeSearch({
       images: [{ title: 'Pic', imageUrl: 'https://cdn.test/a.png', url: `${A}/gallery` }],

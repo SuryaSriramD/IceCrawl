@@ -143,4 +143,19 @@ describe.skipIf(!redisUrl)('BullQueues', () => {
     await until(() => seen.length === 1);
     expect(seen[0]).toEqual({ kind: 'extract', jobId: 'job-9' });
   });
+
+  it('knows which jobs still have work, and reports an item it gave up on once', async () => {
+    await q.addPages([{ jobId: 'j1', url: 'https://e.com/a', depth: 0, external: false }]);
+    expect(await q.pendingJobIds()).toEqual(new Set(['j1']));
+    const lost: string[] = [];
+    stop = startWorkers(
+      q,
+      { scrape: async () => { throw new Error('boom'); }, webhook: async () => undefined, lost: async (d, reason) => { lost.push(d.kind + ' ' + reason); } },
+      { concurrency: 1 },
+    ).close;
+    await until(() => lost.length > 0);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(lost).toEqual(['page boom']);
+    expect(await q.pendingJobIds()).toEqual(new Set());
+  });
 });

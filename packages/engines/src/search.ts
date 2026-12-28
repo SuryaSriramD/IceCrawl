@@ -95,6 +95,7 @@ interface SearxResult {
   img_src?: unknown;
   resolution?: unknown;
   publishedDate?: unknown;
+  metadata?: unknown;
 }
 
 interface SearxResponse {
@@ -116,8 +117,23 @@ const isHttp = (v: unknown): v is string => {
   }
 };
 
+const UNIT_MS = { minute: 60_000, hour: 3_600_000, day: 86_400_000, week: 604_800_000, month: 2_592_000_000 };
+
+/** A result's publish date: the engine's own, else an age such as "3 days ago" (Bing News puts it in `metadata`, some web snippets start with it). */
+export function hitDate(r: { publishedDate?: unknown; metadata?: unknown; content?: unknown }, now = Date.now()): string | undefined {
+  if (str(r.publishedDate)) return str(r.publishedDate);
+  const age = /^\s*(\d{1,3})\s+(minute|hour|day|week|month)s?\s+ago\b/i;
+  const m = age.exec(str(r.metadata)) ?? age.exec(str(r.content));
+  return m ? new Date(now - Number(m[1]) * UNIT_MS[m[2].toLowerCase() as keyof typeof UNIT_MS]).toISOString() : undefined;
+}
+
+const dated = (r: SearxResult) => {
+  const date = hitDate(r);
+  return date ? { date } : {};
+};
+
 const toWeb = (r: SearxResult): SearchHit | null =>
-  isHttp(r.url) ? { url: r.url, title: str(r.title), description: str(r.content), ...(str(r.publishedDate) ? { date: str(r.publishedDate) } : {}) } : null;
+  isHttp(r.url) ? { url: r.url, title: str(r.title), description: str(r.content), ...dated(r) } : null;
 
 const toImage = (r: SearxResult): ImageHit | null => {
   if (!isHttp(r.img_src)) return null;
@@ -131,7 +147,7 @@ const toImage = (r: SearxResult): ImageHit | null => {
 };
 
 const toNews = (r: SearxResult): NewsHit | null =>
-  isHttp(r.url) ? { title: str(r.title), snippet: str(r.content), url: r.url, ...(str(r.publishedDate) ? { date: str(r.publishedDate) } : {}) } : null;
+  isHttp(r.url) ? { title: str(r.title), snippet: str(r.content), url: r.url, ...dated(r) } : null;
 
 export function createSearxngProvider(o: SearxngOptions): SearchProvider {
   const base = o.baseUrl.replace(/\/+$/, '');

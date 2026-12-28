@@ -143,11 +143,14 @@ export class PgStore implements Store {
     return r ? Number(r.granted) : 0;
   }
 
-  async recordPageResult(jobId: string, outcome: 'completed' | 'failed') {
+  async recordPageResult(jobId: string, url: string, outcome: 'completed' | 'failed') {
     const [r] = await this.sql`
+      with added as (
+        insert into job_page_results (job_id, url_md5) select id, md5(${url}::text) from jobs where id = ${jobId}
+        on conflict do nothing returning job_id)
       update jobs set
-        completed = completed + (case when ${outcome} = 'completed' then 1 else 0 end),
-        failed = failed + (case when ${outcome} = 'failed' then 1 else 0 end)
+        completed = completed + (case when ${outcome} = 'completed' then (select count(*)::int from added) else 0 end),
+        failed = failed + (case when ${outcome} = 'failed' then (select count(*)::int from added) else 0 end)
       where id = ${jobId}
       returning total, completed, failed, status`;
     if (!r) throw new Error(`unknown job ${jobId}`);
@@ -201,6 +204,32 @@ export class PgStore implements Store {
       bytes += size;
     }
     return { items, nextSkip: more ? skip + items.length : null };
+  }
+
+  async addActorItem(jobId: string, key: string, item: Record<string, unknown>): Promise<boolean> {
+    const rows = await this.sql`
+      with job as (select id, total, page_limit from jobs where id = ${jobId} and status = 'scraping' for update),
+      added as (
+        insert into actor_items (job_id, key, item)
+        select id, ${key}, ${JSON.stringify(item)}::text::json from job where total < page_limit
+        on conflict do nothing returning job_id)
+      update jobs set total = jobs.total + 1, completed = jobs.completed + 1
+      from added where jobs.id = added.job_id returning jobs.id`;
+    return rows.length > 0;
+  }
+
+  async listActorItems(jobId: string, offset: number, limit: number): Promise<Record<string, unknown>[]> {
+    const rows = await this.sql`select item from actor_items where job_id = ${jobId} order by seq offset ${offset} limit ${limit}`;
+    return rows.map((r) => r.item as Record<string, unknown>);
+  }
+
+  async listJobPageUrls(jobId: string): Promise<string[]> {
+    const rows = await this.sql`select url from scrapes where job_id = ${jobId} and (response->>'success') = 'true'`;
+    return rows.map((r) => r.url as string);
+  }
+
+  async listRunningJobs(): Promise<JobRecord[]> {
+    return (await this.sql`select * from jobs where status = 'scraping' order by created_at`).map(jobFromRow);
   }
 
   async listActiveJobs(apiKeyId: string | null): Promise<JobRecord[]> {

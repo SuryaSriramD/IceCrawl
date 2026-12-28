@@ -114,3 +114,28 @@ describe('HostThrottle', () => {
     await new HostThrottle(0).wait('a.com');
   });
 });
+
+describe('several engines', () => {
+  const two = (first: string, second: () => Promise<string>, ms: number[] = []) => {
+    const make = (name: string, quality: number, html: () => Promise<string>): Engine => ({
+      ...engine([]),
+      name,
+      quality,
+      scrape: async (ctx) => (ms.push(ctx.timeoutMs), { finalUrl: ctx.url, statusCode: 200, headers: {}, body: Buffer.from(await html()), contentType: 'text/html', truncated: false }),
+    });
+    return [make('a', 9, async () => first), make('b', 5, second)];
+  };
+  const scrape = (engines: Engine[]) => runScrape({ engines, config: { ...cfg, proxies: null } }, normalizeScrapeRequest({ url: 'https://example.com/', timeout: 10_000 }));
+
+  it('keeps the closed verdict when a second engine would miss the notice', async () => {
+    const r = await scrape(two(ok.replace('<h1>', '<p>This job has expired.</p><h1>'), async () => ok));
+    expect(r.verdict).toBe('soft_404');
+  });
+
+  it('shares one time limit between the engines', async () => {
+    const ms: number[] = [];
+    await scrape(two('<html><body></body></html>', async () => ok, ms));
+    expect(ms[0]).toBeLessThanOrEqual(7500);
+    expect(ms[1]).toBeLessThanOrEqual(10_000);
+  });
+});

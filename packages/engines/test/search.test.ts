@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createSearxngProvider, hostMatches, parseTbs, type SearchQuery } from '../src';
+import { createSearxngProvider, hitDate, hostMatches, parseTbs, type SearchQuery } from '../src';
 
 type Reply = { status?: number; json?: unknown; text?: string } | Error;
 
@@ -159,5 +159,14 @@ describe('helpers', () => {
     expect(parseTbs('qdr:y').timeRange).toBe('year');
     expect(parseTbs('sbd:1,qdr:w')).toMatchObject({ timeRange: 'week' });
     expect(parseTbs('sbd:1').warnings.join(' ')).toContain('sbd:1');
+  });
+});
+
+describe('hitDate', () => {
+  it('reads an age from Bing News metadata or the start of a snippet, not from the middle of one', () => {
+    const now = Date.parse('2026-12-28T12:00:00Z');
+    expect(hitDate({ metadata: '15 hours ago | India Today' }, now)).toBe('2026-12-27T21:00:00.000Z');
+    expect(hitDate({ content: '3 days ago · Apply now' }, now)).toBe('2026-12-25T12:00:00.000Z');
+    expect(hitDate({ content: 'Founded 3 days ago' }, now)).toBeUndefined();
   });
 });

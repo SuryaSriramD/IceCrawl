@@ -4,7 +4,7 @@ IceCrawl serves a small web dashboard at `/dashboard/` (the root URL redirects t
 
 - **Overview:** scrapes and model tokens this month, running jobs, scrapes per month, recent activity, how to create keys.
 - **Playground:** scrape (formats, proxy tier), parse a file, search the web or the stored pages, extract, run the agent with its trace. Every result shows the trust panel: verdict, reasons, engine, injection findings, receipt.
-- **Jobs:** look up a crawl, batch, extract or agent job by id; recent scrapes with filters.
+- **Jobs:** look up a crawl, batch, extract, agent or actor job by id; recent scrapes with filters.
 - **Receipts:** opens a receipt and checks it in your browser: the Ed25519 signature (Web Crypto) and the stored snapshot and screenshot hashes. Replaying the converter and scanner needs the CLI, and the page prints the command.
 - **Monitors:** list, create, pause, delete, run now; checks and per-page results with receipt links and coloured diffs.
 

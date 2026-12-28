@@ -1,5 +1,6 @@
 export * from './flags';
 export * from './job-postings';
+export * from './listings';
 export * from './decode';
 export * from './convert';
 export * from './pipeline';

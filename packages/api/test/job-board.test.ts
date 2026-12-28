@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { jobPostingsFromHtml } from '@icecrawl/scraper';
-import { detectBoard, findBoard, listBoardJobs, type JsonFetcher } from '../src/jobs/careers';
+import { detectBoard, findBoard, listBoardJobs, makeJsonFetcher, minYears, type JsonFetcher } from '../src/jobs/careers';
 import { fakeEngine, makeApp, article } from './helpers';
 
 const ld = (o: unknown) => `<script type="application/ld+json">${JSON.stringify(o)}</script>`;
@@ -79,7 +79,7 @@ describe('listBoardJobs', () => {
       return { jobs: [{ title: 'SRE', location: { name: 'Remote' }, absolute_url: 'https://boards.greenhouse.io/acme/jobs/1', updated_at: '2026-11-02T10:00:00Z', content: '&lt;p&gt;Keep it &amp;amp; up&lt;/p&gt;' }] };
     }
     if (url.includes('api.lever.co')) {
-      return [{ text: 'PM', categories: { location: 'Mumbai', commitment: 'Full-time' }, hostedUrl: 'https://jobs.lever.co/acme/1', applyUrl: 'https://jobs.lever.co/acme/1/apply', createdAt: 1_762_000_000_000, descriptionPlain: 'Lead' }];
+      return [{ text: 'PM', categories: { location: 'Mumbai', commitment: 'Full-time' }, hostedUrl: 'https://jobs.lever.co/acme/1', applyUrl: 'https://jobs.lever.co/acme/1/apply', createdAt: 1_762_000_000_000, descriptionPlain: 'Lead', lists: [{ text: 'Requirements', content: '<li>4+ years of experience</li>' }] }];
     }
     if (url.includes('ashbyhq.com')) {
       return { jobs: [{ title: 'Data', location: 'Remote', isRemote: true, jobUrl: 'https://jobs.ashbyhq.com/acme/1', compensation: { compensationTierSummary: '$100K - $150K' } }] };
@@ -97,7 +97,7 @@ describe('listBoardJobs', () => {
     const gh = await listBoardJobs({ kind: 'greenhouse', id: 'acme' }, get);
     expect(gh[0]).toMatchObject({ title: 'SRE', location: 'Remote', description: 'Keep it & up', source: 'greenhouse' });
     const lv = await listBoardJobs({ kind: 'lever', id: 'acme' }, get);
-    expect(lv[0]).toMatchObject({ title: 'PM', location: 'Mumbai', employmentType: 'Full-time', applyUrl: 'https://jobs.lever.co/acme/1/apply', postedAt: '2025-11-01T12:26:40.000Z' });
+    expect(lv[0]).toMatchObject({ title: 'PM', location: 'Mumbai', employmentType: 'Full-time', applyUrl: 'https://jobs.lever.co/acme/1/apply', postedAt: '2025-11-01T12:26:40.000Z', minYears: 4 });
     expect((await listBoardJobs({ kind: 'ashby', id: 'acme' }, get))[0]).toMatchObject({ title: 'Data', remote: true, salary: '$100K - $150K' });
     expect((await listBoardJobs({ kind: 'smartrecruiters', id: 'acme' }, get))[0]).toMatchObject({ title: 'QA', location: 'Delhi, IN', url: 'https://jobs.smartrecruiters.com/acme/77' });
     expect((await listBoardJobs({ kind: 'recruitee', id: 'acme' }, get))[0]).toMatchObject({ title: 'Ops', description: 'Run' });
@@ -109,6 +109,40 @@ describe('listBoardJobs', () => {
     expect(all[0].url).toBe('https://acme.wd5.myworkdayjobs.com/External/job/x/0');
     expect(asks.some((a) => a.startsWith('POST https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/External/jobs'))).toBe(true);
     expect(await listBoardJobs({ kind: 'workday', id: 'acme/wd5/External' }, get, 5)).toHaveLength(5);
+  });
+});
+
+describe('years asked, job type and bot checks', () => {
+  it.each([
+    ['5+ years of backend work. 1 year with Go preferred.', 5],
+    ['Experience: 3–5 years', 3],
+    ['Requires three years of experience', 3],
+    ['We have 20 years of experience. You bring 2 years in sales.', 2],
+    ['Founded 10 years ago. Applicants must be 18 years old.', undefined],
+  ])('%s', (text, years) => expect(minYears(text)).toBe(years));
+
+  it('finds a board by company name, filters job types loosely and keeps the type in compact rows', async () => {
+    const t = await makeApp({
+      jsonFetcher: async (url) => {
+        if (!url.includes('api.lever.co/v0/postings/scaleai')) throw new Error('HTTP 404');
+        return [{ text: 'PM', categories: { commitment: 'Full-time' } }, { text: 'Software Intern' }];
+      },
+    });
+    const run = (body: Record<string, unknown>) => t.app.inject({ method: 'POST', url: '/v2/jobs/search', headers: t.auth, payload: body });
+    const data = (await run({ boards: ['Scale AI'], employmentType: 'full time', compact: true, maxYears: 2 })).json().data;
+    expect(data.jobs).toEqual([expect.objectContaining({ title: 'PM', employmentType: 'Full-time' })]);
+    expect(data.warning).toContain('lever:scaleai');
+    expect(data.warning).toContain('1 of 1 matches state no years');
+    expect((await run({ boards: ['Scale AI'], employmentType: 'intern' })).json().data.jobs[0]).toMatchObject({ title: 'Software Intern' });
+    expect((await run({ boards: ['greenhouse:scaleai'] })).json().data.errors[0].error).toContain('Did you mean lever:scaleai?');
+    expect((await run({ boards: ['Nobody'] })).json().data.errors[0].error).toContain('careers page URL');
+  });
+
+  it('reports a Cloudflare challenge at once instead of retrying it as a rate limit', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 429, headers: { 'cf-mitigated': 'challenge' } }));
+    await expect(makeJsonFetcher()('https://acme.wd5.myworkdayjobs.com/x')).rejects.toThrow('bot protection');
+    expect(fetch).toHaveBeenCalledTimes(1);
+    fetch.mockRestore();
   });
 });
 
@@ -128,6 +162,13 @@ describe('POST /v2/jobs', () => {
     const t = await makeApp({ engine: fakeEngine({ html: page(ld(POSTING)) }), jsonFetcher: board });
     const data = (await post(t, { url: 'https://acme.test/careers' })).json().data;
     expect(data).toMatchObject({ source: 'page', total: 1, jobs: [{ title: 'Backend Engineer', company: 'Acme' }], trust: { verdict: 'ok' } });
+  });
+
+  it('applies maxYears to JSON-LD pages too', async () => {
+    const senior = { ...POSTING, description: 'Needs 5+ years of experience' };
+    const t = await makeApp({ engine: fakeEngine({ html: page(ld(senior)) }) });
+    const res = await t.app.inject({ method: 'POST', url: '/v2/jobs/search', headers: t.auth, payload: { boards: ['https://acme.test/careers'], maxYears: 2 } });
+    expect(res.json().data).toMatchObject({ scanned: 1, total: 0 });
   });
 
   it('follows a link from a company page to its job board', async () => {
@@ -237,8 +278,26 @@ describe('POST /v2/jobs/search', () => {
   it('validates the board list', async () => {
     const t = await makeApp({ jsonFetcher: boardApi });
     expect((await search(t, { boards: [] })).statusCode).toBe(400);
-    expect((await search(t, { boards: ['not a board'] })).statusCode).toBe(400);
+    expect((await search(t, { boards: ['not/a board'] })).statusCode).toBe(400);
     expect((await search(t, { boards: Array.from({ length: 26 }, (_, i) => `greenhouse:c${i}`) })).statusCode).toBe(400);
     expect((await t.app.inject({ method: 'POST', url: '/v2/jobs/search', payload: { boards: ['greenhouse:acme'] } })).statusCode).toBe(401);
+  });
+
+  it('serves later pages from the first call, even when a board stops answering', async () => {
+    let down = false;
+    const t = await makeApp({
+      jsonFetcher: async (...a: Parameters<JsonFetcher>) => {
+        if (down) throw new Error('timed out');
+        return boardApi(...a);
+      },
+    });
+    const boards = ['greenhouse:acme', 'lever:beta'];
+    const first = (await search(t, { boards, limit: 1 })).json().data;
+    down = true;
+    const second = (await search(t, { boards, limit: 2, offset: first.nextOffset })).json().data;
+    expect(second).toMatchObject({ total: first.total, errors: [] });
+    expect(new Set([...first.jobs, ...second.jobs].map((j: { title: string }) => j.title)).size).toBe(3);
+    // another search has nothing kept, so it says that the list may have moved
+    expect((await search(t, { boards, query: 'go', offset: 1 })).json().data.warning).toContain('offset 0');
   });
 });

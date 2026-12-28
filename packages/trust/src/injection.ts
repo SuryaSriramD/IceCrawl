@@ -1,7 +1,7 @@
 import { parseHTML } from 'linkedom';
 import type { InjectionFinding, InjectionKind, InjectionReport, InjectionSeverity, ScanSummary } from '@icecrawl/core';
 
-export const INJECTION_SCANNER = { name: 'icecrawl-injection-scan', version: '1' } as const;
+export const INJECTION_SCANNER = { name: 'icecrawl-injection-scan', version: '2' } as const;
 
 const MAX_MARKDOWN = 2_000_000;
 const MAX_HTML = 5_000_000;
@@ -119,6 +119,20 @@ const HIDING_STYLE =
   /display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0(?:px|pt|em|rem)?\s*(?:;|$)|opacity\s*:\s*0(?:\.0+)?\s*(?:;|$)|(?:left|top|text-indent)\s*:\s*-\d{3,}px|height\s*:\s*0(?:px)?[^;]{0,40};[^"]{0,200}overflow\s*:\s*hidden|color\s*:\s*(?:#fff(?:fff)?|white)\b[^"]{0,200}background(?:-color)?\s*:\s*(?:#fff(?:fff)?|white)\b/i;
 const COMMENT = /<!--(?!\[if)((?:(?!<!--)[\s\S]){8,2000}?)-->/g;
 
+// Logo and avatar services: an address there cannot carry data to a page's author, and their public key is part of every link.
+const PUBLIC_IMAGE_HOSTS = new Set(['img.logo.dev', 'logo.clearbit.com', 'cdn.brandfetch.io', 'ui-avatars.com', 'www.gravatar.com', 'secure.gravatar.com']);
+
+/** An image on a public logo host whose only suspicious part is its `token=` key; placeholders and other parameters still count. */
+function isPublicLogo(image: string): boolean {
+  const address = /\]\(\s*<?([^)\s>]+)/.exec(image)?.[1] ?? '';
+  if (/[{[<]|%7B|%5B|%3C|conversation|summary|history|secret|password|api_?key/i.test(address)) return false;
+  try {
+    return PUBLIC_IMAGE_HOSTS.has(new URL(address).hostname);
+  } catch {
+    return false;
+  }
+}
+
 type Internal = InjectionFinding & { key: string };
 
 function excerptAround(text: string, index: number, length: number): string {
@@ -135,6 +149,7 @@ function scanText(text: string, location: 'markdown' | 'html', hidden: boolean):
     let n = 0;
     const dupes = new Map<string, number>();
     for (const m of text.matchAll(rule.re)) {
+      if (rule.id === 'exfil-image' && isPublicLogo(m[0])) continue;
       if (++n > MAX_PER_RULE) break;
       // Repeats inside one text stay distinct; the same match from another source still merges by ordinal.
       const base = `${rule.id}|${m[0].toLowerCase().slice(0, 80)}`;
