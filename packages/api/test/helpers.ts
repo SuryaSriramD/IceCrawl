@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { featureSet, type Engine, type EngineResult, type SearchProvider, type SessionManager } from '@icecrawl/engines';
 import { sha256Hex, type PrivateSigningKey } from '@icecrawl/trust';
 import { buildApp } from '../src/app';
-import type { JsonFetcher } from '../src/jobs/careers';
+import type { JsonFetcher, TextFetcher } from '../src/jobs/careers';
 import type { DataProvider } from '../src/index-search/providers';
 import type { ExtractionDeps } from '../src/scrape-service';
 import { MemorySnapshotStore, MemoryStore } from '../src/store/memory';
@@ -30,7 +30,7 @@ export function fakeEngine(result: Partial<EngineResult> & { html?: string }): E
 }
 
 export async function makeApp(
-  opts: { engine?: Engine; useAuth?: boolean; strict?: boolean; injection?: 'off' | 'flag' | 'quarantine'; signer?: PrivateSigningKey; extraction?: ExtractionDeps; search?: SearchProvider | null; searchMaxScrape?: number; maxUploadBytes?: number; sessions?: SessionManager | null; providers?: readonly DataProvider[]; adminToken?: string; adminOpen?: boolean; jsonFetcher?: JsonFetcher } = {},
+  opts: { engine?: Engine; useAuth?: boolean; strict?: boolean; injection?: 'off' | 'flag' | 'quarantine'; signer?: PrivateSigningKey; extraction?: ExtractionDeps; search?: SearchProvider | null; searchMaxScrape?: number; maxUploadBytes?: number; sessions?: SessionManager | null; providers?: readonly DataProvider[]; adminToken?: string; adminOpen?: boolean; jsonFetcher?: JsonFetcher; textFetcher?: TextFetcher; engines?: Engine[] } = {},
 ) {
   const store = new MemoryStore();
   const snapshots = new MemorySnapshotStore();
@@ -39,7 +39,7 @@ export async function makeApp(
   const app = buildApp({
     store,
     snapshots,
-    engines: [opts.engine ?? fakeEngine({})],
+    engines: opts.engines ?? [opts.engine ?? fakeEngine({})],
     scraper: { allowPrivateNetworks: false, maxResponseBytes: 1_000_000, strict: opts.strict ?? false, injection: opts.injection },
     useAuth: opts.useAuth ?? true,
     signer: opts.signer,
@@ -52,6 +52,7 @@ export async function makeApp(
     adminToken: opts.adminToken,
     adminOpen: opts.adminOpen,
     jsonFetcher: opts.jsonFetcher,
+    textFetcher: opts.textFetcher,
   });
   return { app, store, snapshots, keyId, auth: { authorization: 'Bearer ic-test' } };
 }

@@ -154,6 +154,8 @@ export interface JobsSearchResult {
   offset?: number;
   nextOffset?: number;
   truncated?: Array<{ board: string; scanned: number }>;
+  /** Jobs read and matched on each board, in the order given; `note` says why one added nothing. */
+  boards?: Array<{ board: string; source?: string; id?: string; jobs: number; matched: number; note?: string }>;
   warning?: string;
 }
 

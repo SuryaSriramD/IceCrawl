@@ -70,6 +70,11 @@ const ESCALATE: ReadonlySet<Verdict> = new Set<Verdict>(['blocked', 'captcha']);
 /** Markup of a page that is a JavaScript app shell: its content only appears once a browser runs the scripts. */
 const APP_SHELL = /<div[^>]+id=["'](?:root|app|__next|__nuxt)["']|<noscript[^>]*>[^<]*enable javascript/i;
 
+/** True when a page read without a browser is a JavaScript app shell: little text, and the markup of a script-built app. */
+export function looksLikeAppShell(rawHtml: string, markdown: string): boolean {
+  return markdown.length < 1500 && APP_SHELL.test(rawHtml);
+}
+
 /** The proxy tiers to try, in order; null is a direct connection. */
 function proxyTiers(mode: string, pool: ProxyPool | null | undefined): Array<ProxyTier | null> {
   if (mode === 'enhanced' || mode === 'stealth') {
@@ -222,7 +227,7 @@ export async function runScrape(deps: ScrapeDeps, n: NormalizedScrape): Promise<
   }
 
   if (!last) throw lastError ?? new IceCrawlError('NO_ENGINE', 'No engine produced a result');
-  if (last.engine === 'fetch' && last.markdown.length < 1500 && APP_SHELL.test(last.rawHtml)) {
+  if (last.engine === 'fetch' && looksLikeAppShell(last.rawHtml, last.markdown)) {
     warnings.push('This page builds its content with JavaScript, and the browser engine is not available, so the result may be missing the real content (job listings, prices). Turn on the browser engine (ICECRAWL_BROWSER=true) to read it.');
   }
 

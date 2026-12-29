@@ -7,7 +7,7 @@ import type { MapDeps } from './jobs/map';
 import { registerJobRoutes, type JobsDeps } from './routes/jobs';
 import { registerMapRoute } from './routes/map';
 import { registerJobBoardRoute } from './routes/job-board';
-import type { JsonFetcher } from './jobs/careers';
+import type { JsonFetcher, TextFetcher } from './jobs/careers';
 import { registerAdminRoutes } from './routes/admin';
 import { registerActorRoutes } from './routes/actors';
 import { registerAgentRoutes } from './routes/agent';
@@ -36,6 +36,8 @@ export interface AppDeps {
   map?: Pick<MapDeps, 'fetcher'>;
   /** Reads the job-board APIs behind POST /v2/jobs; tests replace it. */
   jsonFetcher?: JsonFetcher;
+  /** Reads the job feeds that are not JSON (Zoho Recruit's RSS); tests replace it. */
+  textFetcher?: TextFetcher;
   extraction?: ExtractionDeps;
   search?: SearchProvider | null;
   searchMaxScrape?: number;
