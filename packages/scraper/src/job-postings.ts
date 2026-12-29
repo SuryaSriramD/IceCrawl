@@ -16,7 +16,7 @@ export interface JobPosting {
   description?: string;
   url?: string;
   applyUrl?: string;
-  source: 'json-ld' | 'greenhouse' | 'lever' | 'ashby' | 'workday' | 'smartrecruiters' | 'recruitee';
+  source: 'json-ld' | 'greenhouse' | 'lever' | 'ashby' | 'workday' | 'smartrecruiters' | 'recruitee' | 'keka' | 'darwinbox' | 'zohorecruit';
 }
 
 const text = (v: unknown): string | undefined => {

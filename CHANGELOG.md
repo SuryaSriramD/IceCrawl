@@ -4,6 +4,10 @@ All notable changes to IceCrawl. The project follows semantic versioning once 1.
 
 ## Unreleased
 
+- Jobs: careers pages that link out are followed to the real job site: a jobs subdomain (jobs.acme.com), a hosted job site, or a link whose text says "open positions", "view jobs" and similar, two links deep and at most six pages per entry. A page built by scripts is read again with the browser engine when there is one.
+- Jobs: Keka (`<company>.keka.com/careers`), Darwinbox (`<tenant>.darwinbox.in/ms/candidatev2/<companyId>/careers`) and Zoho Recruit (`<portal>.zohorecruit.<domain>`) are read from their public lists, with shorthands `keka:`, `darwinbox:` and `zohorecruit:`.
+- Jobs: SmartRecruiters boards are read past the first 100 jobs, and a location filter that names a country (or an Indian city) is sent to its API as `country`.
+- Job search: two entries for the same board are read once, a job listed on two boards is returned once, and the answer has `boards` (jobs read and matched per board) and a warning naming the boards where no job list was found. Ashby names with a dot (`ashby:abnormal.ai`) are accepted.
 - `maxYears` also reads the years a job title asks for ("Backend Engineer (Experience : 4-8 yrs)", "SDE II | 3+ years"), before the description.
 - Job search takes a company name, suggests the right board after a 404, keeps the job type in compact rows and matches it regardless of spaces and hyphens.
 - `maxYears` reads the experience asked rather than the smallest number of years anywhere in the text, and now works for Lever requirement lists and schema.org pages.
