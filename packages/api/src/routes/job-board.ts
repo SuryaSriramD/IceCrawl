@@ -237,6 +237,12 @@ export function locationTerms(filter: string): string[] {
   return [...new Set([f, ...(f === 'india' ? INDIA : []), ...PLACES.filter((g) => g.includes(f)).flat()])];
 }
 
+/** A place name in a location on whole words, so "india" does not match "Indiana" and "pune" does not match "Punein". */
+export function placeIn(location: string, place: string): boolean {
+  const escaped = place.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(^|[^\\p{L}\\p{N}])${escaped}($|[^\\p{L}\\p{N}])`, 'iu').test(location);
+}
+
 /** `"exact phrase"` parts and loose words of a query, lower-cased. */
 export function queryTerms(query: string): string[] {
   const terms: string[] = [];
@@ -250,7 +256,7 @@ function matches(j: JobPosting, o: { query?: string; titleOnly?: boolean; locati
   const hay = (o.titleOnly ? j.title : `${j.title} ${j.company ?? ''} ${j.description ?? ''}`).toLowerCase();
   if (o.query && !queryTerms(o.query).every((w) => hay.includes(w))) return false;
   const loc = (j.location ?? '').toLowerCase();
-  if (o.location && !locationTerms(o.location).some((t) => loc.includes(t))) return false;
+  if (o.location && !locationTerms(o.location).some((t) => placeIn(loc, t))) return false;
   if (o.remote === true && !(j.remote || /remote/.test(loc))) return false;
   if (o.maxYears !== undefined && j.minYears !== undefined && j.minYears > o.maxYears) return false;
   if (o.department && !(j.department ?? '').toLowerCase().includes(o.department.toLowerCase())) return false;
@@ -488,7 +494,8 @@ export function registerJobBoardRoute(v2: FastifyInstance, deps: JobBoardRouteDe
     return {
       success: true,
       data: {
-        boardsRead: perBoard.length - errors.length,
+        // a careers page that led to a board already read is not a second board
+        boardsRead: perBoard.length - errors.length - perBoard.filter((b) => b.note?.startsWith('same board as')).length,
         scanned,
         total: jobs.length,
         offset,

@@ -228,6 +228,13 @@ describe('job formatting', () => {
     expect(t).toContain('skip=4');
   });
 
+  it('shows the links of a batch page asked for in the links format only', () => {
+    const data = [{ ...page(1), markdown: undefined, links: ['https://e.com/a', 'https://e.com/b'] }];
+    const t = text(formatJobStatus('batch', 'b', status({ data } as never), { maxChars: 20000, skip: 0, statusTool: 't' }));
+    expect(t).toContain('Links (2):');
+    expect(t).toContain('- https://e.com/b');
+  });
+
   it('marks pages with injection findings', () => {
     const t = text(formatJobStatus('crawl', 'job-1', status({ data: [page(1, flagged)] }), { maxChars: 20000, skip: 0, statusTool: 't' }));
     expect(t).toContain('prompt-injection findings');

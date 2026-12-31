@@ -156,6 +156,30 @@ describe('closed jobs seen by the daily feed', () => {
     expect(job(from, to).verdict).toBe('ok');
   });
 
+  it.each([
+    'Job not found',
+    "This job isn't available anymore",
+    'This job isn’t available',
+    'Sorry, this job was removed',
+    'Applications are closed for this job',
+  ])('flags newer closed-job wording: %s', (line) => {
+    expect(classify(input({ markdown: `${line}\n\n${longText}` })).verdict).toBe('soft_404');
+  });
+
+  it('flags a "page you are looking for doesn\'t exist" notice near the top of a long page', () => {
+    const c = classify(input({ markdown: `Menu\n\nThe page you are looking for doesn't exist.\n\n${longText.repeat(6)}` }));
+    expect(c.reasons).toContain('not_found_wording');
+  });
+
+  it('flags an Internshala page that only offers more jobs from an invalid job link', () => {
+    const html = `<html><head><title>Internship</title></head><body><a href="https://internshala.com/jobs/?utm_source=job_detail_invalid_page">Apply to more jobs</a><p>${longText}</p></body></html>`;
+    expect(classify(input({ html })).reasons).toContain('invalid_job_page_link');
+  });
+
+  it('leaves a live job that says the role is found in the description alone', () => {
+    expect(classify(input({ markdown: `Software Engineer\n\nThis role is a great fit for people who found startups before.\n\n${longText}` })).verdict).toBe('ok');
+  });
+
   it('does not call a job list closed because one of its jobs expired', () => {
     const html = `<title>Jobs</title><script>[{"validThrough":"2020-01-01"},{"validThrough":"2099-01-01"}]</script>${longText}`;
     expect(classify(input({ html })).verdict).toBe('ok');

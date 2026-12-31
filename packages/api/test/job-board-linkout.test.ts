@@ -167,6 +167,7 @@ describe('the same board twice', () => {
     expect(data.boards[1]).toMatchObject({ board: 'https://sarvam.test/careers', source: 'greenhouse', note: 'same board as "greenhouse:sarvam"' });
     expect(data.boards[2]).toMatchObject({ board: 'lever:sarvam-ai', jobs: 1, matched: 1 });
     expect(data.scanned).toBe(3);
+    expect(data.boardsRead).toBe(2);
   });
 });
 

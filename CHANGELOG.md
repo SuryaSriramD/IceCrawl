@@ -4,6 +4,10 @@ All notable changes to IceCrawl. The project follows semantic versioning once 1.
 
 ## Unreleased
 
+- Closed jobs: "Job not found", "This job isn't available", a "page you are looking for doesn't exist" notice near the top of a long page, and Internshala's `job_detail_invalid_page` link are `soft_404`.
+- Job search: places match on whole words, so `India` no longer matches "Indiana". `boardsRead` no longer counts a careers page that led to a board already read.
+- MCP: batch and crawl status show each page's links when the `links` format was asked for (pages asked for links only looked empty).
+- The hint after a blocked or captcha scrape no longer tells an install that already runs on a home connection to move there, and suggests the browser engine only when it was not tried.
 - Jobs: careers pages that link out are followed to the real job site: a jobs subdomain (jobs.acme.com), a hosted job site, or a link whose text says "open positions", "view jobs" and similar, two links deep and at most six pages per entry. A page built by scripts is read again with the browser engine when there is one.
 - Jobs: Keka (`<company>.keka.com/careers`), Darwinbox (`<tenant>.darwinbox.in/ms/candidatev2/<companyId>/careers`) and Zoho Recruit (`<portal>.zohorecruit.<domain>`) are read from their public lists, with shorthands `keka:`, `darwinbox:` and `zohorecruit:`.
 - Jobs: SmartRecruiters boards are read past the first 100 jobs, and a location filter that names a country (or an Indian city) is sent to its API as `country`.

@@ -3,9 +3,17 @@ import type { ScrapeRun } from '@icecrawl/scraper';
 
 const dataUri = (mime: string, bytes: Uint8Array) => `data:${mime};base64,${Buffer.from(bytes).toString('base64')}`;
 
-/** What to try next when a site refused the request: it is usually the address, not the code. */
-const REFUSED_HINT =
-  ' Many sites (job boards, retailers, social networks) refuse requests from servers and cloud addresses. Run IceCrawl on your own computer, where it uses your home connection, with the browser engine on (ICECRAWL_BROWSER=true), or route it through your own proxies with ICECRAWL_PROXIES_ENHANCED (docs/stealth.md).';
+/**
+ * What to try next when a site refused the request: it is usually the address, not the code.
+ * IceCrawl cannot tell whether it runs on a home connection, so the hint covers both cases, and it only
+ * suggests the browser engine when the browser was not already tried.
+ */
+export function refusedHint(run: Pick<ScrapeRun, 'receipt'>): string {
+  const browserTried = run.receipt.engineChain.some((a) => a.engine === 'playwright');
+  return browserTried
+    ? ' The site refused both the plain fetch and the browser. If IceCrawl runs on a server or cloud address, running it on your own computer (home connection) may help; if it already does, the site is refusing automated readers: route it through your own proxies with ICECRAWL_PROXIES_ENHANCED (docs/stealth.md) or read the page another way.'
+    : ' Many sites (job boards, retailers, social networks) refuse requests from servers and cloud addresses, and many need a real browser. Turn on the browser engine (ICECRAWL_BROWSER=true); if IceCrawl runs on a server or cloud address, run it on your own computer, where it uses your home connection, or route it through your own proxies with ICECRAWL_PROXIES_ENHANCED (docs/stealth.md).';
+}
 
 export function buildResponse(run: ScrapeRun, formats: SupportedFormat[]): { status: number; payload: Record<string, unknown> } {
   const trust: TrustBlock = {
@@ -37,7 +45,7 @@ export function buildResponse(run: ScrapeRun, formats: SupportedFormat[]): { sta
       payload: {
         success: false,
         code,
-        error: `Scrape was not trustworthy: ${run.verdict} (${run.reasons.join(', ')})${run.verdict === 'blocked' || run.verdict === 'captcha' ? REFUSED_HINT : ''}`,
+        error: `Scrape was not trustworthy: ${run.verdict} (${run.reasons.join(', ')})${run.verdict === 'blocked' || run.verdict === 'captcha' ? refusedHint(run) : ''}`,
         trust,
       },
     };

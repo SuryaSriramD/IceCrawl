@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { locationTerms, queryTerms } from '../src/routes/job-board';
+import { locationTerms, placeIn, queryTerms } from '../src/routes/job-board';
 import { minYears, workdayDate } from '../src/jobs/careers';
 import { classify } from '@icecrawl/trust';
 
@@ -8,6 +8,13 @@ describe('job search filters', () => {
     expect(locationTerms('India')).toContain('bengaluru');
     expect(locationTerms('Bangalore')).toContain('bengaluru');
     expect(locationTerms('Paris')).toEqual(['paris']);
+  });
+  it('matches places on whole words, so India is not Indiana', () => {
+    expect(locationTerms('India').some((t) => placeIn('Indiana - Indianapolis', t))).toBe(false);
+    expect(locationTerms('India').some((t) => placeIn('Bengaluru, Karnataka, India', t))).toBe(true);
+    expect(locationTerms('India').some((t) => placeIn('IN-KA-Bangalore', t))).toBe(true);
+    expect(placeIn('Remote (India)', 'india')).toBe(true);
+    expect(placeIn('San Francisco, CA', 'san francisco')).toBe(true);
   });
   it('keeps quoted phrases together', () => {
     expect(queryTerms('"machine learning" engineer')).toEqual(['machine learning', 'engineer']);
