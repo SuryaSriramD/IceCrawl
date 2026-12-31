@@ -46,12 +46,19 @@ function injectionLines(report: InjectionReport | undefined, withExcerpts = true
 const trustLine = (t: TrustBlock) =>
   `verdict: ${t.verdict} (${confidence(t.confidence)}) · engine: ${t.engine} · receipt: ${t.receiptId}`;
 
+const linksSection = (links: string[]) =>
+  `Links (${links.length}):\n${links.slice(0, 100).map((l) => `- ${l}`).join('\n')}${links.length > 100 ? `\n… and ${links.length - 100} more` : ''}`;
+
+/** What a crawl or batch page holds in the formats that were asked for: its text, else its HTML, and its links. */
+const pageBody = (d: { markdown?: string; html?: string; links?: string[] }) =>
+  [d.markdown ?? d.html, d.links && d.links.length > 0 ? linksSection(d.links) : undefined].filter((x): x is string => x !== undefined && x !== '').join('\n\n');
+
 export function formatScrape(doc: ScrapeDocument, o: { maxChars: number; formats: string[] }): CallToolResult {
   const sections: string[] = [];
   if (o.formats.includes('markdown') && doc.markdown !== undefined) sections.push(doc.markdown);
   if (o.formats.includes('html') && doc.html !== undefined) sections.push(`HTML:\n${doc.html}`);
   if (o.formats.includes('links') && doc.links) {
-    sections.push(`Links (${doc.links.length}):\n${doc.links.slice(0, 100).map((l) => `- ${l}`).join('\n')}${doc.links.length > 100 ? `\n… and ${doc.links.length - 100} more` : ''}`);
+    sections.push(linksSection(doc.links));
   }
   const body = truncateToBudget(sections.join('\n\n'), o.maxChars);
 
@@ -164,11 +171,11 @@ export function formatJobStatus(
   let used = 0;
   const blocks: string[] = [];
   for (const [i, d] of s.data.entries()) {
-    if (blocks.length > 0 && used + Math.min(perPage, (d.markdown ?? d.html ?? '').length) > o.maxChars) break;
+    if (blocks.length > 0 && used + Math.min(perPage, pageBody(d).length) > o.maxChars) break;
     const n = o.skip + i + 1;
     const inj = d.trust.injection;
     const mark = inj?.flagged ? ` ⚠ prompt-injection findings (highest severity: ${inj.highest})` : '';
-    const body = truncateToBudget(d.markdown ?? d.html ?? '', perPage);
+    const body = truncateToBudget(pageBody(d), perPage);
     blocks.push(
       `Page ${n}: ${d.metadata.url}${d.metadata.url !== d.metadata.sourceURL ? ` (requested ${d.metadata.sourceURL})` : ''}${d.metadata.title ? ` · ${d.metadata.title}` : ''} · verdict ${d.trust.verdict} · receipt ${d.trust.receiptId}${mark}\n${wrapUntrusted(body.text, d.metadata.url)}`,
     );

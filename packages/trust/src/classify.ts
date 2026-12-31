@@ -33,9 +33,12 @@ const JS_REQUIRED = /(enable javascript|javascript is (required|disabled)|requir
 const SIGN_IN = /\b(sign|log)[\s-]?in\b|\blogin\b|\bauthenticat/i;
 const NOT_FOUND = /\b(404|page not found|not found|doesn'?t exist|does not exist|no longer available)\b/i;
 
+/** A page that says it is not there, near its top, on a page of any length (sites render their menus and footers around it). */
+const PAGE_GONE = /\bthe page you(?:['’]re| are) looking for (?:(?:doesn['’]?t|does not|no longer) exist|(?:can['’]?t|cannot|could not|couldn['’]t) be found|is (?:no longer available|not available|gone))/i;
+
 /** A job page that says the job is gone, in the body rather than the title. */
 // "No Longer Accepting ApplicationsFull-time": a badge can run into the next word, so that wording has no closing \b.
-export const JOB_CLOSED = /\b(?:no longer|not) (?:accepting|taking|receiving) (?:any )?(?:more )?applications|\b(this (job|position|role|posting|requisition|opening|vacancy|listing|job posting) (is |was )?(no longer (available|open|accepting|active|taking)|(has |have )?(been )?(closed|removed|filled|expired|deactivated|archived|unpublished)|not (available|open|active|accepting)( anymore)?)|(job|position|role|posting|requisition|opening|vacancy) (was|has been|is) (removed|closed|filled|expired|deactivated)|(no longer|not) (accepting|taking|receiving) (any )?(more )?applications?|applications? (for this (job|position|role) )?(are|is|have been) (now )?closed|(job|position|role) (you('re| are) looking for )?((doesn'?t|does not) exist|(is|was) (not|no longer) (available|found|open))|the job you requested|(job|position|role|posting) (listing )?(has )?expired|(unfortunately|sorry),? (this|the) (job|position|role)[^.\n]{0,40}(closed|filled|no longer|unavailable))\b/i;
+export const JOB_CLOSED = /\b(?:no longer|not) (?:accepting|taking|receiving) (?:any )?(?:more )?applications|\b(?:job|position|role|posting|opening|vacancy) not found\b|\bthis (?:job|position|role|posting|opening|vacancy|listing) (?:is ?n['’]?t|is not|was not|wasn['’]t) (?:available|open|active|found)(?: anymore)?\b|\b(this (job|position|role|posting|requisition|opening|vacancy|listing|job posting) (is |was )?(no longer (available|open|accepting|active|taking)|(has |have )?(been )?(closed|removed|filled|expired|deactivated|archived|unpublished)|not (available|open|active|accepting)( anymore)?)|(job|position|role|posting|requisition|opening|vacancy) (was|has been|is) (removed|closed|filled|expired|deactivated)|(no longer|not) (accepting|taking|receiving) (any )?(more )?applications?|applications? (for this (job|position|role) )?(are|is|have been) (now )?closed|(job|position|role) (you('re| are) looking for )?((doesn'?t|does not) exist|(is|was) (not|no longer) (available|found|open))|the job you requested|(job|position|role|posting) (listing )?(has )?expired|(unfortunately|sorry),? (this|the) (job|position|role)[^.\n]{0,40}(closed|filled|no longer|unavailable))\b/i;
 
 /** Every schema.org JobPosting validThrough on the page is in the past; a list of jobs may hold a few expired ones. */
 function jobExpired(html: string, now = Date.now()): boolean {
@@ -138,9 +141,12 @@ export function classify(i: ClassifyInput): Classification {
   // a closed-job banner can sit above a still-rendered description, so a match near the top counts on longer pages too
   const visible = visibleText(text).trim();
   if (JOB_CLOSED.test(visible.length < 6000 ? visible : visible.slice(0, 800))) return result('soft_404', 0.8, 'job_closed_wording');
+  if (PAGE_GONE.test(visible.slice(0, 800))) return result('soft_404', 0.8, 'not_found_wording');
   if (jobExpired(i.html)) return result('soft_404', 0.75, 'job_valid_through_passed');
   if (i.finalUrl && /[?&]error=true\b/.test(i.finalUrl) && /greenhouse\.io/.test(i.finalUrl)) return result('soft_404', 0.85, 'greenhouse_closed_job_redirect');
   if (i.finalUrl && /[?&]not_found=true\b/i.test(i.finalUrl)) return result('soft_404', 0.9, 'not_found_redirect');
+  // Internshala answers a closed or invalid job with only an "apply to more jobs" link tagged job_detail_invalid_page
+  if (/[?&;]utm_source=job_detail_invalid_page\b/i.test(i.html)) return result('soft_404', 0.85, 'invalid_job_page_link');
   if (redirectedToListing(i.requestedUrl, i.finalUrl) || jobIdLost(i.requestedUrl, i.finalUrl)) return result('soft_404', 0.75, 'redirected_to_listing_page');
   if (i.html.length > 50_000 && len < 200) return result('uncertain', 0.6, 'low_text_ratio');
 
